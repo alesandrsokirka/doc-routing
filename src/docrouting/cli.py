@@ -12,6 +12,8 @@ from docrouting.config import DocRoutingConfig
 from docrouting.fetch import fetch_subset
 from docrouting.ocr import run_ocr
 from docrouting.profile import generate_data_profile
+from docrouting.reporting import generate_results_report
+from docrouting.train_eval import run_evaluate, run_train
 
 
 def _configure_logging() -> None:
@@ -56,6 +58,23 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output path for the Markdown profile report.",
     )
+
+    train_parser = subparsers.add_parser(
+        "train",
+        help="Create splits, extract/cache ResNet-18 embeddings, train A/B/C, calibrate & pick thresholds on val.",
+    )
+    train_parser.add_argument("--batch-size", type=int, default=None)
+
+    subparsers.add_parser(
+        "evaluate",
+        help="Evaluate frozen models and validation-selected thresholds once on held-out test.",
+    )
+
+    report_parser = subparsers.add_parser(
+        "report",
+        help="Generate docs/results.md and charts under docs/img/ from saved evaluation results.",
+    )
+    report_parser.add_argument("--output", type=Path, default=None)
     return parser
 
 
@@ -99,6 +118,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_path=out,
             near_empty_threshold=config.near_empty_char_threshold,
             dataset_repo=config.dataset_repo,
+        )
+        return 0
+
+    if args.command == "train":
+        if args.batch_size is not None:
+            config = config.model_copy(update={"embedding_batch_size": args.batch_size})
+        run_train(config)
+        return 0
+
+    if args.command == "evaluate":
+        run_evaluate(config)
+        return 0
+
+    if args.command == "report":
+        out = args.output or config.results_output_path
+        generate_results_report(
+            train_summary_path=config.models_dir / "train_summary.json",
+            eval_results_path=config.models_dir / "eval_results.json",
+            output_path=out,
+            charts_dir=config.charts_dir,
         )
         return 0
 

@@ -19,12 +19,16 @@ htmlcov/
 # Environment variables
 .env
 
-# Dataset images, OCR cache, and large binary/tabular artifacts
+# Dataset images, OCR/embedding caches, trained artifacts, and large binary/tabular files
 data/images/
 data/ocr/
+data/embeddings/
+models/
 *.parquet
 *.tif
 *.tiff
 *.png
 *.jpg
 *.jpeg
+!docs/img/
+!docs/img/*.png
