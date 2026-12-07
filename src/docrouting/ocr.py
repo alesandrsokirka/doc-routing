@@ -35,7 +35,7 @@ OCR_SCHEMA = pa.schema(
         pa.field("ocr_mean_confidence", pa.float64(), nullable=True),
         pa.field("extraction_seconds", pa.float64(), nullable=False),
         pa.field("is_near_empty", pa.bool_(), nullable=False),
-        pa.field("extracted_at", pa.timestamp("us", tz="UTC"), nullable=False),
+        pa.field("extracted_at", pa.string(), nullable=False),
     ]
 )
 
@@ -192,7 +192,7 @@ def run_ocr(
             cache_path=config.ocr_cache_path,
         )
 
-    extracted_at = datetime.now(timezone.utc)
+    extracted_at = datetime.now(timezone.utc).isoformat()
     if ocr_fn is not None:
         results = [ocr_fn(Path(row["image_path"])) for row in pending]
     else:
