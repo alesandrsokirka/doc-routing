@@ -1,0 +1,106 @@
+"""Command-line interface for doc-routing."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from docrouting.config import DocRoutingConfig
+from docrouting.fetch import fetch_subset
+from docrouting.ocr import run_ocr
+from docrouting.profile import generate_data_profile
+
+
+def _configure_logging() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        stream=sys.stdout,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Create CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="doc-routing",
+        description="Document classification and confidence-based routing pipeline.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    fetch_parser = subparsers.add_parser(
+        "fetch",
+        help="Stream and save stratified RVL-CDIP train/test subset.",
+    )
+    fetch_parser.add_argument("--seed", type=int, default=None)
+    fetch_parser.add_argument("--train-per-class", type=int, default=None)
+    fetch_parser.add_argument("--test-per-class", type=int, default=None)
+    fetch_parser.add_argument("--force", action="store_true")
+
+    ocr_parser = subparsers.add_parser(
+        "ocr",
+        help="Run cached Tesseract OCR on manifest documents.",
+    )
+    ocr_parser.add_argument("--workers", type=int, default=None)
+    ocr_parser.add_argument("--near-empty-threshold", type=int, default=None)
+
+    profile_parser = subparsers.add_parser(
+        "profile",
+        help="Generate docs/data_profile.md from manifest.csv and ocr.parquet.",
+    )
+    profile_parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Output path for the Markdown profile report.",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _configure_logging()
+
+    config = DocRoutingConfig()
+
+    if args.command == "fetch":
+        updates: dict[str, int] = {}
+        if args.seed is not None:
+            updates["seed"] = args.seed
+        if args.train_per_class is not None:
+            updates["train_per_class"] = args.train_per_class
+        if args.test_per_class is not None:
+            updates["test_per_class"] = args.test_per_class
+        if updates:
+            config = config.model_copy(update=updates)
+        fetch_subset(config, force=args.force)
+        return 0
+
+    if args.command == "ocr":
+        updates = {}
+        if args.workers is not None:
+            updates["ocr_workers"] = args.workers
+        if args.near_empty_threshold is not None:
+            updates["near_empty_char_threshold"] = args.near_empty_threshold
+        if updates:
+            config = config.model_copy(update=updates)
+        run_ocr(config)
+        return 0
+
+    if args.command == "profile":
+        out = args.output or config.profile_output_path
+        generate_data_profile(
+            manifest_path=config.manifest_path,
+            ocr_path=config.ocr_cache_path,
+            output_path=out,
+            near_empty_threshold=config.near_empty_char_threshold,
+            dataset_repo=config.dataset_repo,
+        )
+        return 0
+
+    parser.error(f"Unsupported command: {args.command}")
+    return 2
