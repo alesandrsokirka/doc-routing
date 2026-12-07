@@ -1,0 +1,30 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Test and tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment variables
+.env
+
+# Dataset images, OCR cache, and large binary/tabular artifacts
+data/images/
+data/ocr/
+*.parquet
+*.tif
+*.tiff
+*.png
+*.jpg
+*.jpeg

@@ -1,0 +1,6 @@
+requests>=2.31
+pyarrow>=17.0
+pillow>=10.0
+pytesseract>=0.3.13
+pydantic>=2.7
+pydantic-settings>=2.3
