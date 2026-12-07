@@ -35,7 +35,7 @@ OCR_SCHEMA = pa.schema(
         pa.field("ocr_mean_confidence", pa.float64(), nullable=True),
         pa.field("extraction_seconds", pa.float64(), nullable=False),
         pa.field("is_near_empty", pa.bool_(), nullable=False),
-        pa.field("extracted_at", pa.string(), nullable=False),
+        pa.field("extracted_at", pa.timestamp("us", tz="UTC"), nullable=False),
     ]
 )
 
@@ -130,15 +130,39 @@ def _load_manifest(manifest_path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(fh))
 
 
+def _parse_utc_timestamp(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value)
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    raise TypeError(f"Unsupported timestamp value: {value!r}")
+
+
 def _load_existing_cache(cache_path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     if not cache_path.exists():
         return {}
     table = pq.read_table(cache_path)
     records: dict[tuple[str, str], dict[str, Any]] = {}
     for row in table.to_pylist():
+        row["extracted_at"] = _parse_utc_timestamp(row["extracted_at"])
         key = (str(row["doc_id"]), str(row["sha256"]))
         records[key] = row
     return records
+
+
+def migrate_ocr_timestamps(cache_path: Path) -> bool:
+    """Convert legacy string extracted_at column in ocr.parquet to UTC timestamp."""
+    if not cache_path.exists():
+        return False
+    table = pq.read_table(cache_path)
+    if table.schema.field("extracted_at").type == pa.timestamp("us", tz="UTC"):
+        return False
+    rows = table.to_pylist()
+    for row in rows:
+        row["extracted_at"] = _parse_utc_timestamp(row["extracted_at"])
+    _write_cache_atomic(rows, cache_path)
+    return True
 
 
 def _write_cache_atomic(rows: list[dict[str, Any]], cache_path: Path) -> None:
@@ -192,7 +216,7 @@ def run_ocr(
             cache_path=config.ocr_cache_path,
         )
 
-    extracted_at = datetime.now(timezone.utc).isoformat()
+    extracted_at = datetime.now(timezone.utc)
     if ocr_fn is not None:
         results = [ocr_fn(Path(row["image_path"])) for row in pending]
     else:
