@@ -39,7 +39,7 @@ Full tables, per-class breakdowns, reliability diagrams, and confusion matrix ar
 
 ## Why 78.75% Accuracy Is Not the Point
 
-Published models trained on the full 320,000-image RVL-CDIP training set with GPUs reach `95.93%` (LayoutLMv3-large, Huang et al., [arXiv:2204.08387](https://arxiv.org/abs/2204.08387)) and `92.69%` for image-only transformers (DiT-large, Li et al., [arXiv:2203.02378](https://arxiv.org/abs/2203.02378)). This project deliberately trains lightweight linear models on `2,560` labeled documents on CPU so that the classifier makes real mistakes and needs honest confidence estimation to automate high-certainty traffic (`97%`–`100%` accuracy) while routing ambiguous documents to review.
+Published models trained on the full 320,000-image RVL-CDIP training set with GPUs reach `95.93%` (LayoutLMv3-large, Huang et al., [arXiv:2204.08387](https://arxiv.org/abs/2204.08387)) and `92.69%` for image-only transformers (DiT-large, Li et al., [arXiv:2203.02378](https://arxiv.org/abs/2203.02378)). The goal is honest confidence and routing under a small labeling budget on CPU, not maximum accuracy.
 
 ## Key Design Decisions
 

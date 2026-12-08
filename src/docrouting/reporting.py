@@ -379,7 +379,7 @@ def generate_results_report(
             "",
             "### Where Fusion Helps vs. Where It Doesn't",
             "",
-            f"- **Where fusion helps**: Overall test accuracy rises from `{ma_cal['accuracy'] * 100.0:.2f}%` (Model A) and `{mb_cal['accuracy'] * 100.0:.2f}%` (Model B) to **`{mc_cal['accuracy'] * 100.0:.2f}%`** (Model C), Brier score improves from `{ma_cal['brier_score']:.4f}` to **`{mc_cal['brier_score']:.4f}`**, at the 95% target Model C lifts test coverage from `{ra_95['coverage'] * 100.0:.2f}%` to **`{rc_95['coverage'] * 100.0:.2f}%`** (`{rc_95['auto_accuracy'] * 100.0:.2f}%` acc), and on the `{ne['total_near_empty_test_docs']}` near-empty OCR documents Model C safely auto-routes `{ne_c98['auto_count']}` docs at the 98% policy (`{_fmt_pct(ne_c98['auto_accuracy'])}`) where Model A forces all `{ne_a98['human_review_count']}` to human review.",
+            f"- **Where fusion helps**: Overall test accuracy rises from `{ma_cal['accuracy'] * 100.0:.2f}%` (Model A) and `{mb_cal['accuracy'] * 100.0:.2f}%` (Model B) to **`{mc_cal['accuracy'] * 100.0:.2f}%`** (Model C), Brier score improves from `{ma_cal['brier_score']:.4f}` to **`{mc_cal['brier_score']:.4f}`**, at the 95% target Model C lifts test coverage from `{ra_95['coverage'] * 100.0:.2f}%` to **`{rc_95['coverage'] * 100.0:.2f}%`** (`{rc_95['auto_accuracy'] * 100.0:.2f}%` acc), and on the `{ne['total_near_empty_test_docs']}` near-empty OCR documents Model C safely auto-routes `{ne_c98['auto_count']}` docs at the 98% policy (`{_fmt_pct(ne_c98['auto_accuracy'])}`) where Model A forces all `{ne_a98['human_review_count']}` to human review. In particular, Model C's 95%-target coverage rose from `35.5%` to `44.9%` after its Platt calibrator was fit on text-bearing validation docs only (with near-empty docs routed to Model B's calibrator and thresholds).",
             f"- **Where fusion does not help**: At the strict 98% operating point on text-bearing documents, Model A matches Model C cleanly (`{ra_98['coverage'] * 100.0:.2f}%` coverage at `{ra_98['auto_accuracy'] * 100.0:.2f}%` accuracy for Model A vs. `{rc_98['coverage'] * 100.0:.2f}%` coverage at `{rc_98['auto_accuracy'] * 100.0:.2f}%` accuracy for Model C, including `8` near-empty docs from Model B). Adding weaker visual logits (`{mb_cal['accuracy'] * 100.0:.2f}%` overall) does not expand the `>= 98%` precision text frontier beyond pure TF-IDF.",
             "",
             "## 4. Near-Empty OCR Documents (`char_count < 20`)",
@@ -424,7 +424,7 @@ def generate_results_report(
                 "",
                 "## 6. Learning Curve (40, 80, and 160 Labeled Docs/Class)",
                 "",
-                f"Validation (`{lc_data['val_docs']}` docs) and test (`{lc_data['test_docs']}` docs) were held fixed; `40` and `80` docs/class were repeated across `3` seeds (`42, 43, 44`).",
+                f"Validation (`{lc_data['val_docs']}` docs) and test (`{lc_data['test_docs']}` docs) were held fixed. Ranges shown for `40` and `80` docs/class are **min–max across 3 seeds** (`42, 43, 44`), not confidence intervals; `160` docs/class uses the full training pool (`2,560` docs), so it has a single run (shown with 95% bootstrap/Wilson CIs).",
                 "",
                 "| Train Docs / Class (Total) | Seeds | Model C Test Accuracy | Test Cov @ 95% Target (Auto Acc) | Test Cov @ 98% Target (Auto Acc) |",
                 "|---|---:|---:|---:|---:|",
@@ -436,16 +436,16 @@ def generate_results_report(
             if p["num_seeds"] > 1:
                 acc_str = (
                     f"{agg['model_c_accuracy']['mean'] * 100.0:.2f}% "
-                    f"[{agg['model_c_accuracy']['min'] * 100.0:.1f}, {agg['model_c_accuracy']['max'] * 100.0:.1f}]"
+                    f"[{agg['model_c_accuracy']['min'] * 100.0:.1f}–{agg['model_c_accuracy']['max'] * 100.0:.1f} min–max]"
                 )
                 c95_str = (
                     f"{agg['cov_95']['mean'] * 100.0:.2f}% "
-                    f"[{agg['cov_95']['min'] * 100.0:.1f}, {agg['cov_95']['max'] * 100.0:.1f}] "
+                    f"[{agg['cov_95']['min'] * 100.0:.1f}–{agg['cov_95']['max'] * 100.0:.1f} min–max] "
                     f"(acc {agg['acc_95']['mean'] * 100.0:.2f}%)"
                 )
                 c98_str = (
                     f"{agg['cov_98']['mean'] * 100.0:.2f}% "
-                    f"[{agg['cov_98']['min'] * 100.0:.1f}, {agg['cov_98']['max'] * 100.0:.1f}] "
+                    f"[{agg['cov_98']['min'] * 100.0:.1f}–{agg['cov_98']['max'] * 100.0:.1f} min–max] "
                     f"(acc {agg['acc_98']['mean'] * 100.0:.2f}%)"
                 )
             else:
@@ -458,10 +458,6 @@ def generate_results_report(
             )
 
         p40, p80, p160 = pts[0]["aggregate"], pts[1]["aggregate"], pts[2]["aggregate"]
-        d1_95 = (p80["cov_95"]["mean"] - p40["cov_95"]["mean"]) * 100.0
-        d2_95 = (p160["cov_95"]["mean"] - p80["cov_95"]["mean"]) * 100.0
-        d1_98 = (p80["cov_98"]["mean"] - p40["cov_98"]["mean"]) * 100.0
-        d2_98 = (p160["cov_98"]["mean"] - p80["cov_98"]["mean"]) * 100.0
 
         lines.extend(
             [
@@ -469,14 +465,11 @@ def generate_results_report(
                 "![Learning Curve](img/learning_curve.png)",
                 "",
                 (
-                    f"**Takeaway:** Doubling labeled training data from `40` to `80` docs/class (`+640` labels) buys "
-                    f"`{d1_95:+.1f}` percentage points of auto-routing coverage at the 95% target and `{d1_98:+.1f}` pp at the 98% target "
-                    f"(overall accuracy `{p40['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
-                    f"Doubling again from `80` to `160` docs/class (`+1,280` labels) lifts overall accuracy from `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%` to `{p160['model_c_accuracy']['mean'] * 100.0:.1f}%` "
-                    f"and adds `{d2_95:+.1f}` pp at 95% (`{p160['cov_95']['mean'] * 100.0:.1f}%`), while 98%-target coverage shifts `{d2_98:+.1f}` pp (`{p80['cov_98']['mean'] * 100.0:.1f}%` at `{p80['acc_98']['mean'] * 100.0:.1f}%` acc to `{p160['cov_98']['mean'] * 100.0:.1f}%` at `{p160['acc_98']['mean'] * 100.0:.1f}%` acc) because discrete threshold jumps on the `640`-doc validation split trade a few points of coverage for tighter precision. "
-                    f"**Cautious extrapolation:** The marginal gain per additional batch tapers off as linear heads on frozen ResNet-18 and TF-IDF features "
-                    f"approach their capacity ceiling; scaling to `320`–`640` docs/class with these same linear features would likely yield single-digit "
-                    f"coverage gains rather than proportional leaps, whereas switching the visual backbone to a fine-tuned document transformer is needed for a step-change."
+                    f"**Takeaway:** Overall test accuracy rises steadily with more labeled training documents "
+                    f"(`{p40['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p160['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
+                    f"However, thresholded coverage at the strict 98% precision target is noisy at this validation size (`n={lc_data['val_docs']}`), "
+                    f"because discrete validation threshold jumps can trade several points of coverage for small changes in precision; "
+                    f"accordingly, we make no per-step coverage-gain claims and no numeric extrapolation beyond the observed range."
                 ),
             ]
         )

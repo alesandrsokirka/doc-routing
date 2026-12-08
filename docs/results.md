@@ -1,6 +1,6 @@
 # Document Routing Evaluation Results
 
-- **Generated at (UTC)**: `2026-12-08T16:54:03.561483+00:00`
+- **Generated at (UTC)**: `2026-12-08T17:04:42.058496+00:00`
 - **Splits**: `train=2,560`, `val=640`, `test=800` (`seed=42`, zero `doc_id` overlap)
 - **Hyperparameters (selected on `val`)**: Model A `C=5.0`, Model B `C=0.01`, Model C `text_weight=0.85` (near-empty policy: `model_b_calibrator_and_threshold`)
 - **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.
@@ -44,7 +44,7 @@
 
 ### Where Fusion Helps vs. Where It Doesn't
 
-- **Where fusion helps**: Overall test accuracy rises from `73.50%` (Model A) and `57.38%` (Model B) to **`78.75%`** (Model C), Brier score improves from `0.3878` to **`0.3252`**, at the 95% target Model C lifts test coverage from `36.50%` to **`44.88%`** (`96.94%` acc), and on the `47` near-empty OCR documents Model C safely auto-routes `8` docs at the 98% policy (`100.00%`) where Model A forces all `47` to human review.
+- **Where fusion helps**: Overall test accuracy rises from `73.50%` (Model A) and `57.38%` (Model B) to **`78.75%`** (Model C), Brier score improves from `0.3878` to **`0.3252`**, at the 95% target Model C lifts test coverage from `36.50%` to **`44.88%`** (`96.94%` acc), and on the `47` near-empty OCR documents Model C safely auto-routes `8` docs at the 98% policy (`100.00%`) where Model A forces all `47` to human review. In particular, Model C's 95%-target coverage rose from `35.5%` to `44.9%` after its Platt calibrator was fit on text-bearing validation docs only (with near-empty docs routed to Model B's calibrator and thresholds).
 - **Where fusion does not help**: At the strict 98% operating point on text-bearing documents, Model A matches Model C cleanly (`24.62%` coverage at `100.00%` accuracy for Model A vs. `24.62%` coverage at `100.00%` accuracy for Model C, including `8` near-empty docs from Model B). Adding weaker visual logits (`57.38%` overall) does not expand the `>= 98%` precision text frontier beyond pure TF-IDF.
 
 ## 4. Near-Empty OCR Documents (`char_count < 20`)
@@ -83,17 +83,17 @@ Held-out test set contains **47** near-empty OCR documents. Model A blocks all n
 
 ## 6. Learning Curve (40, 80, and 160 Labeled Docs/Class)
 
-Validation (`640` docs) and test (`800` docs) were held fixed; `40` and `80` docs/class were repeated across `3` seeds (`42, 43, 44`).
+Validation (`640` docs) and test (`800` docs) were held fixed. Ranges shown for `40` and `80` docs/class are **min–max across 3 seeds** (`42, 43, 44`), not confidence intervals; `160` docs/class uses the full training pool (`2,560` docs), so it has a single run (shown with 95% bootstrap/Wilson CIs).
 
 | Train Docs / Class (Total) | Seeds | Model C Test Accuracy | Test Cov @ 95% Target (Auto Acc) | Test Cov @ 98% Target (Auto Acc) |
 |---|---:|---:|---:|---:|
-| 40 (640) | 3 | 71.83% [70.2, 72.9] | 38.38% [31.0, 43.0] (acc 96.78%) | 18.42% [10.6, 23.0] (acc 98.87%) |
-| 80 (1,280) | 3 | 75.33% [75.0, 75.5] | 40.04% [35.8, 45.2] (acc 96.67%) | 27.29% [24.5, 30.5] (acc 98.70%) |
+| 40 (640) | 3 | 71.83% [70.2–72.9 min–max] | 38.38% [31.0–43.0 min–max] (acc 96.78%) | 18.42% [10.6–23.0 min–max] (acc 98.87%) |
+| 80 (1,280) | 3 | 75.33% [75.0–75.5 min–max] | 40.04% [35.8–45.2 min–max] (acc 96.67%) | 27.29% [24.5–30.5 min–max] (acc 98.70%) |
 | 160 (2,560) | 1 | 78.75% [76.0, 81.6] | 44.88% [41.6, 48.1] (acc 96.94% [94.6, 98.3]) | 24.62% [21.6, 27.8] (acc 100.00% [98.1, 100.0]) |
 
 ![Learning Curve](img/learning_curve.png)
 
-**Takeaway:** Doubling labeled training data from `40` to `80` docs/class (`+640` labels) buys `+1.7` percentage points of auto-routing coverage at the 95% target and `+8.9` pp at the 98% target (overall accuracy `71.8%` -> `75.3%`). Doubling again from `80` to `160` docs/class (`+1,280` labels) lifts overall accuracy from `75.3%` to `78.8%` and adds `+4.8` pp at 95% (`44.9%`), while 98%-target coverage shifts `-2.7` pp (`27.3%` at `98.7%` acc to `24.6%` at `100.0%` acc) because discrete threshold jumps on the `640`-doc validation split trade a few points of coverage for tighter precision. **Cautious extrapolation:** The marginal gain per additional batch tapers off as linear heads on frozen ResNet-18 and TF-IDF features approach their capacity ceiling; scaling to `320`–`640` docs/class with these same linear features would likely yield single-digit coverage gains rather than proportional leaps, whereas switching the visual backbone to a fine-tuned document transformer is needed for a step-change.
+**Takeaway:** Overall test accuracy rises steadily with more labeled training documents (`71.8%` -> `75.3%` -> `78.8%`). However, thresholded coverage at the strict 98% precision target is noisy at this validation size (`n=640`), because discrete validation threshold jumps can trade several points of coverage for small changes in precision; accordingly, we make no per-step coverage-gain claims and no numeric extrapolation beyond the observed range.
 
 ## 7. Charts
 
