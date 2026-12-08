@@ -1,4 +1,4 @@
-"""Unit tests for metrics, calibration, routing thresholds, and embedding cache."""
+"""Unit tests for metrics, CIs, calibration, routing thresholds, and embedding cache."""
 
 from __future__ import annotations
 
@@ -9,12 +9,19 @@ import pytest
 
 from docrouting.embeddings import EMBEDDING_DIM, extract_embeddings
 from docrouting.fetch import write_manifest
-from docrouting.metrics import expected_calibration_error, multiclass_brier_score
+from docrouting.metrics import (
+    bootstrap_ci_classification,
+    bootstrap_ci_coverage,
+    expected_calibration_error,
+    multiclass_brier_score,
+    wilson_interval,
+)
 from docrouting.models import MulticlassProbCalibrator
 from docrouting.routing import (
     confidence_margin,
     confidence_top1,
     evaluate_at_threshold,
+    evaluate_per_slice_routing,
     select_threshold_for_target_accuracy,
 )
 from tests.conftest import create_sample_png
@@ -42,9 +49,29 @@ def test_brier_and_ece_on_synthetic_inputs() -> None:
             [0.8, 0.2],
         ]
     )
-    # 2 right: (0.2^2 + 0.2^2) = 0.08; 2 wrong: (0.8^2 + 0.8^2) = 1.28; mean = (0.16 + 2.56)/4 = 0.68
     assert multiclass_brier_score(y, probs) == pytest.approx(0.68)
     assert expected_calibration_error(y, probs, n_bins=10) == pytest.approx(0.30)
+
+
+def test_wilson_and_bootstrap_intervals() -> None:
+    assert wilson_interval(0, 0) == (None, None)
+    lo, hi = wilson_interval(19, 20)
+    assert lo is not None and hi is not None
+    assert 0.75 < lo < 0.95 < hi < 1.0
+
+    # Even when k == n, Wilson upper bound is 1.0 and lower bound < 1.0
+    lo_full, hi_full = wilson_interval(10, 10)
+    assert lo_full is not None and hi_full is not None
+    assert 0.70 < lo_full < 1.0 and hi_full == pytest.approx(1.0)
+
+    y = np.array([0, 1, 2, 0, 1, 2] * 5)
+    y_pred = np.array([0, 1, 2, 0, 1, 0] * 5)
+    cis = bootstrap_ci_classification(y, y_pred, n_resamples=200, seed=42)
+    assert 0.0 <= cis["accuracy"][0] <= cis["accuracy"][1] <= 1.0
+    assert 0.0 <= cis["macro_f1"][0] <= cis["macro_f1"][1] <= 1.0
+
+    cov_lo, cov_hi = bootstrap_ci_coverage(np.array([True, False, True, True]), n_resamples=200, seed=42)
+    assert 0.0 <= cov_lo <= cov_hi <= 1.0
 
 
 def test_confidence_top1_and_margin_synthetic() -> None:
@@ -59,7 +86,6 @@ def test_confidence_top1_and_margin_synthetic() -> None:
 
 
 def test_threshold_selection_uses_validation_only_and_respects_near_empty_mask() -> None:
-    # 10 validation docs: 6 high-confidence correct, 2 low-confidence wrong, 2 near-empty wrong
     y_val = np.array([0] * 10)
     pred_val = np.array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
     conf_val = np.array([0.95, 0.92, 0.90, 0.88, 0.85, 0.82, 0.60, 0.55, 0.99, 0.98])
@@ -80,17 +106,54 @@ def test_threshold_selection_uses_validation_only_and_respects_near_empty_mask()
     assert sel["val_auto_count"] == 6
     assert sel["val_accuracy"] == pytest.approx(1.0)
 
-    # Apply the validation-selected threshold on test, including near-empty docs:
-    # changing test labels cannot alter `sel`, and near-empty docs must never auto-route.
     y_test = np.array([0, 0, 1])
     pred_test = np.array([0, 0, 0])
     conf_test = np.array([0.91, 0.99, 0.99])
-    elig_test = np.array([True, False, True])  # doc 1 is near-empty
+    elig_test = np.array([True, False, True])
 
     res = evaluate_at_threshold(y_test, pred_test, conf_test, sel["threshold"], eligible_mask=elig_test)
     assert res["auto_count"] == 2
     assert res["human_review_count"] == 1
     assert res["auto_accuracy"] == pytest.approx(0.5)
+
+
+def test_per_slice_routing_uses_model_b_threshold_for_near_empty() -> None:
+    # 2 text-bearing docs, 2 near-empty docs
+    y_true = np.array([0, 1, 0, 1])
+    is_ne = np.array([False, False, True, True])
+
+    probs_text_slice = np.array(
+        [
+            [0.90, 0.10],  # >= 0.85 -> auto-routed, correct
+            [0.60, 0.40],  # < 0.85 -> review
+            [0.95, 0.05],  # ignored because is_ne=True
+            [0.95, 0.05],  # ignored because is_ne=True
+        ]
+    )
+    probs_near_empty_slice = np.array(
+        [
+            [0.50, 0.50],  # ignored because is_ne=False
+            [0.50, 0.50],  # ignored because is_ne=False
+            [0.98, 0.02],  # >= 0.95 -> auto-routed via Model B, correct
+            [0.10, 0.90],  # < 0.95 (even though >= 0.85!) -> sent to review!
+        ]
+    )
+
+    out = evaluate_per_slice_routing(
+        y_true,
+        probs_text_slice,
+        probs_near_empty_slice,
+        is_ne,
+        threshold_text_slice=0.85,
+        threshold_near_empty_slice=0.95,
+        n_resamples=200,
+    )
+    assert out["auto_count"] == 2
+    assert out["human_review_count"] == 2
+    assert out["auto_accuracy"] == pytest.approx(1.0)
+    assert out["near_empty_slice"]["auto_count"] == 1
+    assert out["near_empty_slice"]["human_review_count"] == 1
+    assert out["near_empty_slice"]["auto_accuracy"] == pytest.approx(1.0)
 
 
 def test_multiclass_prob_calibrator_outputs_valid_distributions() -> None:
@@ -145,7 +208,6 @@ def test_embedding_cache_idempotent_and_sha256_invalidation(tmp_path: Path) -> N
     assert call_batches == [2]
     assert len(emb2) == 2
 
-    # Change doc_1 sha256 -> only 1 recomputed
     _, _, new_sha = create_sample_png(Path(rows[0]["image_path"]), color=10)
     rows[0]["sha256"] = new_sha
     emb3, st3 = extract_embeddings(rows, cache_path, embed_fn=fake_embed)

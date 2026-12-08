@@ -1,10 +1,12 @@
-"""Confidence-based document routing, threshold sweeps, and per-class analysis."""
+"""Confidence-based document routing, per-slice evaluation, and threshold sweeps."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import numpy as np
+
+from docrouting.metrics import bootstrap_ci_coverage, wilson_interval
 
 
 def confidence_top1(probs: np.ndarray) -> np.ndarray:
@@ -22,27 +24,20 @@ def confidence_margin(probs: np.ndarray) -> np.ndarray:
     return part[:, -1] - part[:, -2]
 
 
-def evaluate_at_threshold(
+def _summarize_auto_mask(
     y_true: np.ndarray,
     y_pred: np.ndarray,
-    confidences: np.ndarray,
-    threshold: float,
+    auto_mask: np.ndarray,
     *,
-    eligible_mask: np.ndarray | None = None,
+    with_ci: bool = False,
+    n_resamples: int = 1000,
+    seed: int = 42,
 ) -> dict[str, Any]:
-    """Compute auto-routed coverage, accuracy, and human-review counts at threshold."""
-    y_true = np.asarray(y_true, dtype=np.int64)
-    y_pred = np.asarray(y_pred, dtype=np.int64)
-    confidences = np.asarray(confidences, dtype=np.float64)
     n = len(y_true)
-
-    auto_mask = confidences >= float(threshold)
-    if eligible_mask is not None:
-        auto_mask = auto_mask & np.asarray(eligible_mask, dtype=bool)
-
     auto_count = int(np.sum(auto_mask))
     human_review_count = int(n - auto_count)
     coverage = float(auto_count / n) if n > 0 else 0.0
+
     if auto_count > 0:
         auto_correct = int(np.sum(y_pred[auto_mask] == y_true[auto_mask]))
         auto_accuracy: float | None = float(auto_correct / auto_count)
@@ -50,8 +45,7 @@ def evaluate_at_threshold(
         auto_correct = 0
         auto_accuracy = None
 
-    return {
-        "threshold": float(threshold),
+    out: dict[str, Any] = {
         "total_docs": int(n),
         "auto_count": auto_count,
         "human_review_count": human_review_count,
@@ -59,6 +53,108 @@ def evaluate_at_threshold(
         "auto_correct": auto_correct,
         "auto_accuracy": auto_accuracy,
     }
+    if with_ci:
+        cov_lo, cov_hi = bootstrap_ci_coverage(auto_mask, n_resamples=n_resamples, seed=seed)
+        acc_lo, acc_hi = wilson_interval(auto_correct, auto_count)
+        out["coverage_ci_95"] = [cov_lo, cov_hi]
+        out["auto_accuracy_ci_95"] = [acc_lo, acc_hi] if acc_lo is not None else [None, None]
+    return out
+
+
+def evaluate_at_threshold(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    confidences: np.ndarray,
+    threshold: float,
+    *,
+    eligible_mask: np.ndarray | None = None,
+    with_ci: bool = False,
+    n_resamples: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Compute auto-routed coverage, accuracy, human-review counts, and optional 95% CIs."""
+    y_true = np.asarray(y_true, dtype=np.int64)
+    y_pred = np.asarray(y_pred, dtype=np.int64)
+    confidences = np.asarray(confidences, dtype=np.float64)
+
+    auto_mask = confidences >= float(threshold)
+    if eligible_mask is not None:
+        auto_mask = auto_mask & np.asarray(eligible_mask, dtype=bool)
+
+    stats = _summarize_auto_mask(
+        y_true,
+        y_pred,
+        auto_mask,
+        with_ci=with_ci,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+    stats["threshold"] = float(threshold)
+    return stats
+
+
+def evaluate_per_slice_routing(
+    y_true: np.ndarray,
+    probs_text_slice: np.ndarray,
+    probs_near_empty_slice: np.ndarray,
+    is_near_empty: np.ndarray,
+    threshold_text_slice: float,
+    threshold_near_empty_slice: float,
+    *,
+    with_ci: bool = True,
+    n_resamples: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Route text-bearing docs via Model C and near-empty docs via Model B's calibrator/threshold."""
+    y_true = np.asarray(y_true, dtype=np.int64)
+    probs_text_slice = np.asarray(probs_text_slice, dtype=np.float64)
+    probs_near_empty_slice = np.asarray(probs_near_empty_slice, dtype=np.float64)
+    ne_mask = np.asarray(is_near_empty, dtype=bool)
+
+    effective_probs = np.where(ne_mask[:, None], probs_near_empty_slice, probs_text_slice)
+    preds = effective_probs.argmax(axis=1)
+    confs = confidence_top1(effective_probs)
+    thresholds_per_doc = np.where(
+        ne_mask,
+        float(threshold_near_empty_slice),
+        float(threshold_text_slice),
+    )
+    auto_mask = confs >= thresholds_per_doc
+
+    overall = _summarize_auto_mask(
+        y_true,
+        preds,
+        auto_mask,
+        with_ci=with_ci,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+    overall["threshold_text_slice"] = float(threshold_text_slice)
+    overall["threshold_near_empty_slice"] = float(threshold_near_empty_slice)
+
+    # Slice breakdowns
+    tb_mask = ~ne_mask
+    overall["text_bearing_slice"] = _summarize_auto_mask(
+        y_true[tb_mask],
+        preds[tb_mask],
+        auto_mask[tb_mask],
+        with_ci=with_ci,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+    ne_stats = _summarize_auto_mask(
+        y_true[ne_mask],
+        preds[ne_mask],
+        auto_mask[ne_mask],
+        with_ci=with_ci,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+    ne_stats["overall_subset_accuracy"] = (
+        float(np.mean(preds[ne_mask] == y_true[ne_mask])) if np.any(ne_mask) else None
+    )
+    overall["near_empty_slice"] = ne_stats
+    return overall
 
 
 def coverage_accuracy_curve(
@@ -75,17 +171,10 @@ def coverage_accuracy_curve(
         if thresholds is None
         else np.asarray(thresholds, dtype=np.float64)
     )
-    points: list[dict[str, Any]] = []
-    for t in grid:
-        point = evaluate_at_threshold(
-            y_true,
-            y_pred,
-            confidences,
-            float(t),
-            eligible_mask=eligible_mask,
-        )
-        points.append(point)
-    return points
+    return [
+        evaluate_at_threshold(y_true, y_pred, confidences, float(t), eligible_mask=eligible_mask)
+        for t in grid
+    ]
 
 
 def select_threshold_for_target_accuracy(
@@ -161,22 +250,27 @@ def select_threshold_for_target_accuracy(
     }
 
 
-def per_class_routing_summary(
+def per_class_per_slice_routing_summary(
     y_true: np.ndarray,
-    y_pred: np.ndarray,
-    confidences: np.ndarray,
-    threshold: float,
+    probs_text_slice: np.ndarray,
+    probs_near_empty_slice: np.ndarray,
+    is_near_empty: np.ndarray,
+    threshold_text_slice: float,
+    threshold_near_empty_slice: float,
     class_names: tuple[str, ...],
-    *,
-    eligible_mask: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
-    """Compute per-class total, auto-routed count, coverage, accuracy, and review count."""
+    """Compute per-class routing stats using per-slice thresholds & Wilson CIs."""
     y_true = np.asarray(y_true, dtype=np.int64)
-    y_pred = np.asarray(y_pred, dtype=np.int64)
-    confidences = np.asarray(confidences, dtype=np.float64)
-    auto_mask = confidences >= float(threshold)
-    if eligible_mask is not None:
-        auto_mask = auto_mask & np.asarray(eligible_mask, dtype=bool)
+    ne_mask = np.asarray(is_near_empty, dtype=bool)
+    effective_probs = np.where(ne_mask[:, None], probs_near_empty_slice, probs_text_slice)
+    y_pred = effective_probs.argmax(axis=1)
+    confs = confidence_top1(effective_probs)
+    thresholds_per_doc = np.where(
+        ne_mask,
+        float(threshold_near_empty_slice),
+        float(threshold_text_slice),
+    )
+    auto_mask = confs >= thresholds_per_doc
 
     rows: list[dict[str, Any]] = []
     for idx, name in enumerate(class_names):
@@ -186,7 +280,9 @@ def per_class_routing_summary(
         auto_cnt = int(np.sum(cls_auto))
         review_cnt = int(total - auto_cnt)
         coverage = float(auto_cnt / total) if total > 0 else 0.0
-        auto_acc = float(np.mean(y_pred[cls_auto] == y_true[cls_auto])) if auto_cnt > 0 else None
+        auto_correct = int(np.sum(y_pred[cls_auto] == y_true[cls_auto])) if auto_cnt > 0 else 0
+        auto_acc = float(auto_correct / auto_cnt) if auto_cnt > 0 else None
+        acc_lo, acc_hi = wilson_interval(auto_correct, auto_cnt)
         overall_acc = float(np.mean(y_pred[cls_mask] == y_true[cls_mask])) if total > 0 else None
         rows.append(
             {
@@ -195,7 +291,9 @@ def per_class_routing_summary(
                 "auto_count": auto_cnt,
                 "human_review_count": review_cnt,
                 "coverage": coverage,
+                "auto_correct": auto_correct,
                 "auto_accuracy": auto_acc,
+                "auto_accuracy_ci_95": [acc_lo, acc_hi] if acc_lo is not None else [None, None],
                 "overall_accuracy": overall_acc,
             }
         )
@@ -210,6 +308,9 @@ def evaluate_near_empty_routing(
     threshold: float,
     *,
     allow_auto: bool = True,
+    with_ci: bool = True,
+    n_resamples: int = 1000,
+    seed: int = 42,
 ) -> dict[str, Any]:
     """Evaluate routing outcome specifically on near-empty OCR documents."""
     mask = np.asarray(is_near_empty, dtype=bool)
@@ -217,6 +318,15 @@ def evaluate_near_empty_routing(
     pred_sub = np.asarray(y_pred, dtype=np.int64)[mask]
     conf_sub = np.asarray(confidences, dtype=np.float64)[mask]
     eligible = np.ones(len(y_sub), dtype=bool) if allow_auto else np.zeros(len(y_sub), dtype=bool)
-    stats = evaluate_at_threshold(y_sub, pred_sub, conf_sub, threshold, eligible_mask=eligible)
+    stats = evaluate_at_threshold(
+        y_sub,
+        pred_sub,
+        conf_sub,
+        threshold,
+        eligible_mask=eligible,
+        with_ci=with_ci,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
     stats["overall_subset_accuracy"] = float(np.mean(pred_sub == y_sub)) if len(y_sub) > 0 else None
     return stats
