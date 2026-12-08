@@ -429,6 +429,10 @@ Multimodal 16-class document classifier (**Tesseract OCR + TF-IDF** fused with *
 
         with gr.Row():
             with gr.Column(scale=1):
+                gr.Markdown(
+                    "Trained on 1990s scanned business documents (RVL-CDIP). "
+                    "Modern layouts may be routed to human review — that's the routing working as intended."
+                )
                 file_input = gr.File(
                     label="Upload Document (PNG, JPG, TIFF, or single-page PDF)",
                     file_count="single",

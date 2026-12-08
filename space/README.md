@@ -15,6 +15,8 @@ short_description: Multimodal document classification with calibrated routing to
 
 Interactive demo for [**doc-routing**](https://github.com/alesandrsokirka/doc-routing) — a 16-class document classification and confidence-based human-review routing pipeline trained on a 4,000-document stratified subset of RVL-CDIP.
 
+Trained on 1990s scanned business documents (RVL-CDIP). Modern layouts may be routed to human review — that's the routing working as intended.
+
 ## Pipeline Overview
 
 1. **Tesseract OCR** extracts text, character count, and word-level mean confidence.
