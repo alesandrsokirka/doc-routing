@@ -1,0 +1,83 @@
+# doc-routing
+
+Multimodal document classification with calibrated confidence routing to human review on a 4,000-document RVL-CDIP subset.
+
+## Pipeline Architecture
+
+```mermaid
+flowchart LR
+    A["Document Scan"] --> B["Tesseract OCR"]
+    B --> C["Model A: TF-IDF + OCR Meta"]
+    A --> D["Model B: ResNet-18 Image"]
+    C --> E["Model C: Late Fusion"]
+    D --> E
+    E --> F["Platt Sigmoid Calibration"]
+    B -->|"char_count < 20"| D
+    D -->|"Model B Calibrator & Threshold"| G["Per-Slice Confidence Threshold"]
+    F -->|"char_count >= 20"| G
+    G -->|">= threshold"| H["Auto-Route"]
+    G -->|"< threshold"| I["Human Review Queue"]
+```
+
+## Headline Results (Held-Out Test Set, n=800)
+
+All hyperparameters, fusion weights (`text_weight=0.85`), Platt calibrators, and routing thresholds were selected on `val` (`640` docs) before touching `test` (`800` docs). Intervals are 95% Wilson bounds for auto-routed accuracy and 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.
+
+| Model | Overall Acc (95% CI) | Macro-F1 (95% CI) | ECE | 95% Target: Cov / Auto Acc | 98% Target: Cov / Auto Acc |
+|---|---:|---:|---:|---:|---:|
+| Model A (Text + OCR Meta) | 73.50% [70.5, 76.4] | 0.7376 [0.708, 0.765] | 0.0760 | 36.50% [33.2, 40.0] / 97.60% [95.1, 98.8] | 24.62% [21.8, 27.8] / 100.00% [98.1, 100.0] |
+| Model B (ResNet-18 Image) | 57.38% [54.0, 60.9] | 0.5655 [0.531, 0.596] | 0.0465 | 7.12% [5.4, 8.9] / 96.49% [88.1, 99.0] | 5.12% [3.7, 6.6] / 95.12% [83.9, 98.7] |
+| Model C (Late Fusion) | **78.75% [76.0, 81.6]** | **0.7876 [0.757, 0.814]** | 0.0750 | **44.88% [41.6, 48.1]** / 96.94% [94.6, 98.3] | **24.62% [21.6, 27.8]** / **100.00% [98.1, 100.0]** |
+
+On the `47` near-empty OCR test documents (`char_count < 20`), Model A blocks all `47` (`0%` coverage), whereas Model C delegates them to Model B's own calibrator and thresholds, auto-routing `10/47` (`21.28%`, `100.00%` [72.2, 100.0] acc) at the 95% target and `8/47` (`17.02%`, `100.00%` [67.6, 100.0] acc) at the 98% target.
+
+![Coverage vs. Auto-Routed Accuracy](docs/img/coverage_accuracy_curves.png)
+
+![Learning Curve](docs/img/learning_curve.png)
+
+Full tables, per-class breakdowns, reliability diagrams, and confusion matrix are in [docs/results.md](docs/results.md).
+
+## Why 78.75% Accuracy Is Not the Point
+
+Published models trained on the full 320,000-image RVL-CDIP training set with GPUs reach `95.93%` (LayoutLMv3-large, Huang et al., [arXiv:2204.08387](https://arxiv.org/abs/2204.08387)) and `92.69%` for image-only transformers (DiT-large, Li et al., [arXiv:2203.02378](https://arxiv.org/abs/2203.02378)). This project deliberately trains lightweight linear models on `2,560` labeled documents on CPU so that the classifier makes real mistakes and needs honest confidence estimation to automate high-certainty traffic (`97%`–`100%` accuracy) while routing ambiguous documents to review.
+
+## Key Design Decisions
+
+- **Validation-only tuning and thresholds**: The `3,200`-document train pool is split 80/20 into `train` (`2,560`) and `val` (`640`). Regularization (`C`), fusion weight, Platt calibration, and routing thresholds are all chosen on `val` before a single pass on `test` (`800`). See [docs/method.md](docs/method.md).
+- **Sigmoid (Platt) calibration over isotonic**: With only `40` validation docs per class, 5-fold out-of-fold validation showed lower Brier scores for sigmoid scaling across every model (`0.4035` vs `0.4138` for A, `0.5685` vs `0.5724` for B, `0.3445` vs `0.3522` for C).
+- **Per-slice routing for near-empty OCR**: Documents with `< 20` OCR characters never auto-route on text alone and are evaluated using Model B's own calibrator and thresholds (`t=0.9611` / `0.9773`), avoiding miscalibration from applying text-slice thresholds to visual-only predictions.
+- **Top-1 probability over top-1 minus top-2 margin**: On validation, calibrated top-1 probability yielded higher coverage at both targets (`41.25%` vs `38.75%` at 95%; `20.16%` vs `19.84%` at 98%) and maps directly to reliability diagrams.
+
+## Limitations & Next Steps
+
+- **Training scale**: Moving from `40` to `80` to `160` docs/class lifts overall accuracy (`71.8% -> 75.3% -> 78.8%`) with tapering returns on frozen features; larger gains require richer representations rather than just more linear-head labels.
+- **Layout-blind features**: Bag-of-n-grams TF-IDF and global ResNet-18 pooling discard 2D spatial layout; replacing them with a layout-aware document model (e.g., LayoutLMv3) is the clearest accuracy upgrade.
+- **Tiered routing**: Adding a multimodal LLM classifier tier for the `~55%`–`75%` of documents rejected by the linear gate would cut human review volume before final escalation.
+
+## Data Source & Terms
+
+The dataset is a 4,000-document stratified subset of **RVL-CDIP** (Harley et al., ICDAR 2015), which derives from IIT-CDIP and the UCSF Industry Documents Library under research/non-commercial copyright terms ([UCSF terms](https://www.industrydocuments.ucsf.edu/help/copyright/)). Shards are streamed on demand from the public `chainyo/rvl-cdip` Parquet mirror on Hugging Face. **No document images, OCR caches, embeddings, or trained model binaries are redistributed in this repository.**
+
+## Reproduce Locally
+
+Prerequisites: Python `3.11+` and [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) (`winget install --id UB-Mannheim.TesseractOCR` on Windows).
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\pip install --no-deps -e .
+
+.venv\Scripts\python -m docrouting fetch
+.venv\Scripts\python -m docrouting ocr --workers 16
+.venv\Scripts\python -m docrouting profile
+.venv\Scripts\python -m docrouting train
+.venv\Scripts\python -m docrouting evaluate
+.venv\Scripts\python -m docrouting learning-curve
+.venv\Scripts\python -m docrouting report
+
+# Lint & offline unit tests
+.venv\Scripts\ruff check src tests
+.venv\Scripts\pytest -v
+```
+
+Code is licensed under [MIT](LICENSE).
