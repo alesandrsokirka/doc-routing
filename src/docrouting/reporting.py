@@ -169,6 +169,74 @@ def _plot_per_class_coverage(eval_data: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def _plot_ood_coverage_accuracy(
+    eval_data: dict[str, Any],
+    ood_data: dict[str, Any],
+    out_path: Path,
+) -> None:
+    """Compare Model C coverage-accuracy curves In-Distribution vs RVL-CDIP-N (OOD)."""
+    fig, ax = plt.subplots(figsize=(8.8, 5.4), dpi=150)
+    series = (
+        (
+            eval_data,
+            "In-Distribution (RVL-CDIP test, n=800, 16 classes)",
+            "#2ca02c",
+            "#145a14",
+            "-",
+            "ID @95%",
+            "ID @98%",
+        ),
+        (
+            ood_data,
+            "Out-of-Distribution (RVL-CDIP-N, n=1,002, 12 classes)",
+            "#d62728",
+            "#7f1111",
+            "--",
+            "OOD @95%",
+            "OOD @98%",
+        ),
+    )
+    for data_dict, label, line_color, pt_color, ls, l95, l98 in series:
+        pts = [
+            p
+            for p in data_dict["coverage_accuracy_curves"]["model_c_fusion"]
+            if p["auto_accuracy"] is not None and p["auto_count"] >= 10
+        ]
+        covs = [p["coverage"] * 100.0 for p in pts]
+        accs = [p["auto_accuracy"] * 100.0 for p in pts]
+        ax.plot(covs, accs, label=label, linewidth=2.3, linestyle=ls, color=line_color)
+
+        for op_key, marker, op_lbl in (
+            ("at_95_threshold", "o", l95),
+            ("at_98_threshold", "D", l98),
+        ):
+            ev = data_dict["routing_eval"]["model_c_fusion"][op_key]
+            if ev["auto_accuracy"] is not None:
+                ax.scatter(
+                    [ev["coverage"] * 100.0],
+                    [ev["auto_accuracy"] * 100.0],
+                    color=pt_color,
+                    marker=marker,
+                    s=60,
+                    zorder=5,
+                    label=f"{op_lbl}: {ev['coverage'] * 100.0:.1f}% cov / {ev['auto_accuracy'] * 100.0:.1f}% acc",
+                )
+
+    ax.axhline(95.0, color="#666666", linestyle=":", linewidth=1.2, label="95% accuracy target")
+    ax.axhline(98.0, color="#222222", linestyle="-.", linewidth=1.2, label="98% accuracy target")
+    ax.set_xlabel("Auto-Processed Coverage (% of Documents)")
+    ax.set_ylabel("Auto-Routed Accuracy (%)")
+    ax.set_title("Model C Coverage-Accuracy Curve: In-Distribution vs. RVL-CDIP-N (OOD)")
+    ax.set_xlim(0, 102)
+    ax.set_ylim(75, 101.5)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="lower left", fontsize=8.5, frameon=True)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def _plot_learning_curve(lc_data: dict[str, Any], out_path: Path) -> None:
     pts = lc_data["points"]
     xs = np.array([p["docs_per_class"] for p in pts], dtype=np.float64)
@@ -259,8 +327,9 @@ def generate_results_report(
     charts_dir: Path,
     *,
     learning_curve_path: Path | None = None,
+    ood_results_path: Path | None = None,
 ) -> str:
-    """Render docs/img/*.png charts and docs/results.md from train, eval & learning-curve artifacts."""
+    """Render docs/img/*.png charts and docs/results.md from train, eval & OOD artifacts."""
     train_data = json.loads(train_summary_path.read_text(encoding="utf-8"))
     eval_data = json.loads(eval_results_path.read_text(encoding="utf-8"))
 
@@ -273,6 +342,11 @@ def generate_results_report(
     if learning_curve_path is not None and learning_curve_path.exists():
         lc_data = json.loads(learning_curve_path.read_text(encoding="utf-8"))
         _plot_learning_curve(lc_data, charts_dir / "learning_curve.png")
+
+    ood_data: dict[str, Any] | None = None
+    if ood_results_path is not None and ood_results_path.exists():
+        ood_data = json.loads(ood_results_path.read_text(encoding="utf-8"))
+        _plot_ood_coverage_accuracy(eval_data, ood_data, charts_dir / "ood_coverage_accuracy.png")
 
     sc = train_data["split_counts"]
     hp = train_data["hyperparameters"]
@@ -474,10 +548,107 @@ def generate_results_report(
             ]
         )
 
+    if ood_data is not None:
+        ds = ood_data["dataset"]
+        ext = ood_data["extraction"]
+        id_ne_share = float(ne["total_near_empty_test_docs"]) / float(eval_data["test_docs"])
+        ood_ne_share = float(ext["near_empty_share"])
+
+        lines.extend(
+            [
+                "",
+                "## 7. Out-of-distribution check (modern documents)",
+                "",
+                (
+                    f"Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and no threshold changes) on "
+                    f"**{ds['name']}** ({ds['paper']}, hosted at `{ds['source_repo']}`, license `{ds['license']}`): "
+                    f"`{ds['total_docs']:,}` modern public JPEG documents spanning `{len(ds['present_classes'])}` of the `16` RVL-CDIP classes "
+                    f"(absent: {', '.join(f'`{c}`' for c in ds['absent_classes'])}). "
+                    f"Near-empty OCR (`char_count < 20`): **`{ext['near_empty_count']}` / `{ds['total_docs']:,}` (`{ood_ne_share * 100.0:.2f}%`)** "
+                    f"vs. `{ne['total_near_empty_test_docs']}` / `{eval_data['test_docs']}` (`{id_ne_share * 100.0:.2f}%`) on the in-distribution test split."
+                ),
+                "",
+                "| Model | Split | Accuracy (95% CI) | Macro-F1 (95% CI) | ECE | @95% Cov (95% CI) / Auto Acc (Wilson CI) | @98% Cov (95% CI) / Auto Acc (Wilson CI) |",
+                "|---|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for key in ("model_a_text", "model_b_image", "model_c_fusion"):
+            for split_lbl, src_dict in (
+                ("In-Dist (`test`, n=800)", eval_data),
+                ("OOD (`RVL-CDIP-N`, n=1,002)", ood_data),
+            ):
+                m_cal = src_dict["test_metrics"][key]["after_calibration"]
+                r95 = src_dict["routing_eval"][key]["at_95_threshold"]
+                r98 = src_dict["routing_eval"][key]["at_98_threshold"]
+                c95 = f"{_fmt_pct_ci(r95['coverage'], r95.get('coverage_ci_95'))} / {_fmt_pct_ci(r95['auto_accuracy'], r95.get('auto_accuracy_ci_95'))}"
+                c98 = f"{_fmt_pct_ci(r98['coverage'], r98.get('coverage_ci_95'))} / {_fmt_pct_ci(r98['auto_accuracy'], r98.get('auto_accuracy_ci_95'))}"
+                lines.append(
+                    f"| {MODEL_LABELS[key]} | {split_lbl} | "
+                    f"{_fmt_pct_ci(m_cal['accuracy'], m_cal.get('accuracy_ci_95'))} | "
+                    f"{_fmt_float_ci(m_cal['macro_f1'], m_cal.get('macro_f1_ci_95'))} | "
+                    f"{m_cal['ece']:.4f} | {c95} | {c98} |"
+                )
+
+        lines.extend(
+            [
+                "",
+                "![In-Distribution vs Out-of-Distribution Coverage-Accuracy](img/ood_coverage_accuracy.png)",
+                "",
+                "### Per-Class OOD Coverage & Silent Failures (Model C on RVL-CDIP-N)",
+                "",
+                "| Class (n) | Overall Acc | @95% Auto/Rev | @95% Cov | @95% Auto Acc (Wilson CI) | @95% Silent Err | @98% Auto/Rev | @98% Cov | @98% Auto Acc (Wilson CI) |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        by_cls_98 = {r["label"]: r for r in ood_data["per_class_at_98"]}
+        for r95 in sorted(ood_data["per_class_at_95"], key=lambda r: r["coverage"]):
+            r98 = by_cls_98[r95["label"]]
+            lines.append(
+                f"| `{r95['label']}` ({r95['total']}) | {_fmt_pct(r95['overall_accuracy'])} | "
+                f"{r95['auto_count']}/{r95['human_review_count']} | {_fmt_pct(r95['coverage'])} | "
+                f"{_fmt_pct_ci(r95['auto_accuracy'], r95.get('auto_accuracy_ci_95'))} | {r95['auto_errors']} | "
+                f"{r98['auto_count']}/{r98['human_review_count']} | {_fmt_pct(r98['coverage'])} | "
+                f"{_fmt_pct_ci(r98['auto_accuracy'], r98.get('auto_accuracy_ci_95'))} |"
+            )
+
+        id_c95 = eval_data["routing_eval"]["model_c_fusion"]["at_95_threshold"]
+        ood_c95 = ood_data["routing_eval"]["model_c_fusion"]["at_95_threshold"]
+        id_c98 = eval_data["routing_eval"]["model_c_fusion"]["at_98_threshold"]
+        ood_c98 = ood_data["routing_eval"]["model_c_fusion"]["at_98_threshold"]
+        ood_b95 = ood_data["routing_eval"]["model_b_image"]["at_95_threshold"]
+        sf95 = ood_data["silent_failures_at_95"]
+        sf98 = ood_data["silent_failures_at_98"]
+        pairs_desc = ", ".join(
+            f"`{p['true_label']}` -> `{p['predicted_label']}` (`n={p['count']}`, conf `{p['mean_conf']:.4f}`)"
+            for p in sf95["top_confusion_pairs"]
+        )
+        lines.extend(
+            [
+                "",
+                (
+                    f"**Does routing respond under distribution shift?** Yes, for Model C: "
+                    f"at the `95%` policy, auto-routed coverage drops from `{id_c95['coverage'] * 100.0:.2f}%` (ID) to "
+                    f"**`{ood_c95['coverage'] * 100.0:.2f}%`** (`{ood_c95['auto_count']}/{ds['total_docs']:,}`) while holding "
+                    f"**`{_fmt_pct(ood_c95['auto_accuracy'])}`** auto-accuracy (`{sf95['silent_failure_count']}` silent errors: {pairs_desc}). "
+                    f"At the `98%` policy, coverage drops from `{id_c98['coverage'] * 100.0:.2f}%` to **`{ood_c98['coverage'] * 100.0:.2f}%`** "
+                    f"(`{ood_c98['auto_count']}/{ds['total_docs']:,}`) with **`{_fmt_pct(ood_c98['auto_accuracy'])}`** auto-accuracy (`{sf98['silent_failure_count']}` silent failures). "
+                    f"None of the `{sf95['absent_class_predictions_total']}` predictions assigned to classes absent from RVL-CDIP-N passed either auto-routing threshold (`{sf95['absent_class_predictions_auto']}` auto-routed). "
+                    f"Modern text boosts TF-IDF Model A (`73.50%` -> `{ood_data['test_metrics']['model_a_text']['after_calibration']['accuracy'] * 100.0:.2f}%`), whereas modern layouts hurt frozen ResNet-18 Model B (`57.38%` -> `{ood_data['test_metrics']['model_b_image']['after_calibration']['accuracy'] * 100.0:.2f}%`), "
+                    f"making Model C under-confident (`ECE` `{eval_data['test_metrics']['model_c_fusion']['after_calibration']['ece']:.4f}` -> `{ood_data['test_metrics']['model_c_fusion']['after_calibration']['ece']:.4f}`) so shifted classes (`memo` `2.13%`, `specification` `1.64%` `@95%` cov) route heavily to review. "
+                    f"By contrast, **Model B alone fails silently at `@95%`**: its coverage barely moves (`7.12%` -> `{ood_b95['coverage'] * 100.0:.2f}%`) while auto-accuracy falls below target to **`{_fmt_pct(ood_b95['auto_accuracy'])}`**."
+                ),
+            ]
+        )
+        charts_heading = "## 8. Charts"
+        artifacts_heading = "## 9. Artifacts & Runtimes"
+    else:
+        charts_heading = "## 7. Charts"
+        artifacts_heading = "## 8. Artifacts & Runtimes"
+
     lines.extend(
         [
             "",
-            "## 7. Charts",
+            charts_heading,
             "",
             "![Coverage-Accuracy Curves](img/coverage_accuracy_curves.png)",
             "",
@@ -487,7 +658,7 @@ def generate_results_report(
             "",
             "![Confusion Matrix Model C Test](img/confusion_matrix_combined_test.png)",
             "",
-            "## 8. Artifacts & Runtimes",
+            artifacts_heading,
             "",
             f"- **Embedding cache (`data/embeddings/resnet18.parquet`)**: `{train_data['embedding_cache']['cache_bytes']:,}` bytes (`{train_data['embedding_cache']['wall_seconds']:.2f}s`)",
             f"- **Saved models (`models/`)**: `model_a_text.joblib` (`{sizes['model_a_text.joblib']:,}` B), `model_b_image.joblib` (`{sizes['model_b_image.joblib']:,}` B), `model_c_fusion.joblib` (`{sizes['model_c_fusion.joblib']:,}` B)",

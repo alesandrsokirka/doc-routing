@@ -44,6 +44,19 @@ On the `47` near-empty OCR test documents (`char_count < 20`), Model A blocks al
 
 Full tables, per-class breakdowns, reliability diagrams, and confusion matrix are in [docs/results.md](docs/results.md).
 
+## Out-of-Distribution Check (Modern Documents)
+
+Evaluating the **frozen** pipeline (no retraining, no threshold tuning) on **RVL-CDIP-N** (Larson et al., 2022; `1,002` modern public documents across `12` of the `16` classes, `cc-by-3.0`):
+
+| Split (Model C Late Fusion) | Overall Acc (95% CI) | Macro-F1 (95% CI) | ECE | Near-Empty Share | @95% Target: Cov / Auto Acc | @98% Target: Cov / Auto Acc |
+|---|---:|---:|---:|---:|---:|---:|
+| In-Dist (`test`, n=800, 16 classes) | 78.75% [76.0, 81.6] | 0.7876 [0.757, 0.814] | 0.0750 | 5.88% (`47/800`) | 44.88% [41.6, 48.1] / 96.94% [94.6, 98.3] | 24.62% [21.6, 27.8] / 100.00% [98.1, 100.0] |
+| OOD (`RVL-CDIP-N`, n=1,002, 12 classes) | 84.33% [82.0, 86.4] | 0.8424 [0.815, 0.866] | 0.1969 | 3.09% (`31/1,002`) | 30.24% [27.5, 33.1] / **99.34%** [97.6, 99.8] | 7.19% [5.7, 8.9] / **100.00%** [94.9, 100.0] |
+
+![In-Distribution vs Out-of-Distribution Coverage-Accuracy](docs/img/ood_coverage_accuracy.png)
+
+Routing responds conservatively under shift for Model C: modern OCR lifts TF-IDF Model A (`73.50%` -> `80.94%`), whereas modern visual layouts drop ResNet-18 Model B (`57.38%` -> `49.90%`), lowering calibrated confidence (`ECE` `0.0750` -> `0.1969`) and cutting auto-processed coverage from `44.88%` to `30.24%` (`@95%`, only `2` silent failures: `1` `form` -> `questionnaire`, `1` `news_article` -> `handwritten`) and `24.62%` to `7.19%` (`@98%`, `0` silent failures). None of the `55` predictions into the 4 classes absent from RVL-CDIP-N auto-routed, while **Model B alone fails silently at `@95%`** (coverage flat `7.12%` -> `6.99%`, auto-accuracy falling to `92.86%`). Full per-class breakdown in [docs/results.md](docs/results.md#7-out-of-distribution-check-modern-documents).
+
 ## Why 78.75% Accuracy Is Not the Point
 
 Published models trained on the full 320,000-image RVL-CDIP training set with GPUs reach `95.93%` (LayoutLMv3-large, Huang et al., [arXiv:2204.08387](https://arxiv.org/abs/2204.08387)) and `92.69%` for image-only transformers (DiT-large, Li et al., [arXiv:2203.02378](https://arxiv.org/abs/2203.02378)). The goal is honest confidence and routing under a small labeling budget on CPU, not maximum accuracy.

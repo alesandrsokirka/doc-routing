@@ -1,6 +1,6 @@
 # Document Routing Evaluation Results
 
-- **Generated at (UTC)**: `2026-12-08T17:04:42.058496+00:00`
+- **Generated at (UTC)**: `2026-12-08T19:02:27.009649+00:00`
 - **Splits**: `train=2,560`, `val=640`, `test=800` (`seed=42`, zero `doc_id` overlap)
 - **Hyperparameters (selected on `val`)**: Model A `C=5.0`, Model B `C=0.01`, Model C `text_weight=0.85` (near-empty policy: `model_b_calibrator_and_threshold`)
 - **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.
@@ -95,7 +95,41 @@ Validation (`640` docs) and test (`800` docs) were held fixed. Ranges shown for 
 
 **Takeaway:** Overall test accuracy rises steadily with more labeled training documents (`71.8%` -> `75.3%` -> `78.8%`). However, thresholded coverage at the strict 98% precision target is noisy at this validation size (`n=640`), because discrete validation threshold jumps can trade several points of coverage for small changes in precision; accordingly, we make no per-step coverage-gain claims and no numeric extrapolation beyond the observed range.
 
-## 7. Charts
+## 7. Out-of-distribution check (modern documents)
+
+Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and no threshold changes) on **RVL-CDIP-N** (Larson et al. (NeurIPS 2022), hosted at `jordyvl/RVL-CDIP-N`, license `cc-by-3.0`): `1,002` modern public JPEG documents spanning `12` of the `16` RVL-CDIP classes (absent: `advertisement`, `file_folder`, `presentation`, `scientific_report`). Near-empty OCR (`char_count < 20`): **`31` / `1,002` (`3.09%`)** vs. `47` / `800` (`5.88%`) on the in-distribution test split.
+
+| Model | Split | Accuracy (95% CI) | Macro-F1 (95% CI) | ECE | @95% Cov (95% CI) / Auto Acc (Wilson CI) | @98% Cov (95% CI) / Auto Acc (Wilson CI) |
+|---|---|---:|---:|---:|---:|---:|
+| Model A (Text + OCR Meta) | In-Dist (`test`, n=800) | 73.50% [70.5, 76.4] | 0.7376 [0.708, 0.765] | 0.0760 | 36.50% [33.2, 40.0] / 97.60% [95.1, 98.8] | 24.62% [21.8, 27.8] / 100.00% [98.1, 100.0] |
+| Model A (Text + OCR Meta) | OOD (`RVL-CDIP-N`, n=1,002) | 80.94% [78.4, 83.3] | 0.8301 [0.803, 0.854] | 0.2160 | 21.56% [19.1, 24.3] / 99.07% [96.7, 99.7] | 8.08% [6.4, 9.8] / 100.00% [95.5, 100.0] |
+| Model B (ResNet-18 Image) | In-Dist (`test`, n=800) | 57.38% [54.0, 60.9] | 0.5655 [0.531, 0.596] | 0.0465 | 7.12% [5.4, 8.9] / 96.49% [88.1, 99.0] | 5.12% [3.7, 6.6] / 95.12% [83.9, 98.7] |
+| Model B (ResNet-18 Image) | OOD (`RVL-CDIP-N`, n=1,002) | 49.90% [46.8, 52.7] | 0.4506 [0.417, 0.478] | 0.0597 | 6.99% [5.5, 8.6] / 92.86% [84.3, 96.9] | 5.19% [3.9, 6.7] / 96.15% [87.0, 98.9] |
+| Model C (Late Fusion) | In-Dist (`test`, n=800) | 78.75% [76.0, 81.6] | 0.7876 [0.757, 0.814] | 0.0750 | 44.88% [41.6, 48.1] / 96.94% [94.6, 98.3] | 24.62% [21.6, 27.8] / 100.00% [98.1, 100.0] |
+| Model C (Late Fusion) | OOD (`RVL-CDIP-N`, n=1,002) | 84.33% [82.0, 86.4] | 0.8424 [0.815, 0.866] | 0.1969 | 30.24% [27.4, 33.1] / 99.34% [97.6, 99.8] | 7.19% [5.7, 8.9] / 100.00% [94.9, 100.0] |
+
+![In-Distribution vs Out-of-Distribution Coverage-Accuracy](img/ood_coverage_accuracy.png)
+
+### Per-Class OOD Coverage & Silent Failures (Model C on RVL-CDIP-N)
+
+| Class (n) | Overall Acc | @95% Auto/Rev | @95% Cov | @95% Auto Acc (Wilson CI) | @95% Silent Err | @98% Auto/Rev | @98% Cov | @98% Auto Acc (Wilson CI) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `specification` (61) | 55.74% | 1/60 | 1.64% | 100.00% [20.7, 100.0] | 0 | 0/61 | 0.00% | N/A |
+| `memo` (47) | 53.19% | 1/46 | 2.13% | 100.00% [20.7, 100.0] | 0 | 0/47 | 0.00% | N/A |
+| `letter` (152) | 91.45% | 33/119 | 21.71% | 100.00% [89.6, 100.0] | 0 | 3/149 | 1.97% | 100.00% [43.9, 100.0] |
+| `news_article` (86) | 62.79% | 22/64 | 25.58% | 95.45% [78.2, 99.2] | 1 | 2/84 | 2.33% | 100.00% [34.2, 100.0] |
+| `form` (70) | 82.86% | 21/49 | 30.00% | 95.24% [77.3, 99.2] | 1 | 3/67 | 4.29% | 100.00% [43.9, 100.0] |
+| `email` (33) | 90.91% | 10/23 | 30.30% | 100.00% [72.2, 100.0] | 0 | 3/30 | 9.09% | 100.00% [43.9, 100.0] |
+| `resume` (184) | 94.57% | 58/126 | 31.52% | 100.00% [93.8, 100.0] | 0 | 10/174 | 5.43% | 100.00% [72.2, 100.0] |
+| `invoice` (57) | 94.74% | 18/39 | 31.58% | 100.00% [82.4, 100.0] | 0 | 2/55 | 3.51% | 100.00% [34.2, 100.0] |
+| `handwritten` (176) | 87.50% | 58/118 | 32.95% | 100.00% [93.8, 100.0] | 0 | 15/161 | 8.52% | 100.00% [79.6, 100.0] |
+| `scientific_publication` (39) | 94.87% | 21/18 | 53.85% | 100.00% [84.5, 100.0] | 0 | 6/33 | 15.38% | 100.00% [61.0, 100.0] |
+| `budget` (58) | 86.21% | 34/24 | 58.62% | 100.00% [89.8, 100.0] | 0 | 17/41 | 29.31% | 100.00% [81.6, 100.0] |
+| `questionnaire` (39) | 92.31% | 26/13 | 66.67% | 100.00% [87.1, 100.0] | 0 | 11/28 | 28.21% | 100.00% [74.1, 100.0] |
+
+**Does routing respond under distribution shift?** Yes, for Model C: at the `95%` policy, auto-routed coverage drops from `44.88%` (ID) to **`30.24%`** (`303/1,002`) while holding **`99.34%`** auto-accuracy (`2` silent errors: `form` -> `questionnaire` (`n=1`, conf `0.7861`), `news_article` -> `handwritten` (`n=1`, conf `0.8253`)). At the `98%` policy, coverage drops from `24.62%` to **`7.19%`** (`72/1,002`) with **`100.00%`** auto-accuracy (`0` silent failures). None of the `55` predictions assigned to classes absent from RVL-CDIP-N passed either auto-routing threshold (`0` auto-routed). Modern text boosts TF-IDF Model A (`73.50%` -> `80.94%`), whereas modern layouts hurt frozen ResNet-18 Model B (`57.38%` -> `49.90%`), making Model C under-confident (`ECE` `0.0750` -> `0.1969`) so shifted classes (`memo` `2.13%`, `specification` `1.64%` `@95%` cov) route heavily to review. By contrast, **Model B alone fails silently at `@95%`**: its coverage barely moves (`7.12%` -> `6.99%`) while auto-accuracy falls below target to **`92.86%`**.
+
+## 8. Charts
 
 ![Coverage-Accuracy Curves](img/coverage_accuracy_curves.png)
 
@@ -105,7 +139,7 @@ Validation (`640` docs) and test (`800` docs) were held fixed. Ranges shown for 
 
 ![Confusion Matrix Model C Test](img/confusion_matrix_combined_test.png)
 
-## 8. Artifacts & Runtimes
+## 9. Artifacts & Runtimes
 
 - **Embedding cache (`data/embeddings/resnet18.parquet`)**: `9,024,330` bytes (`0.16s`)
 - **Saved models (`models/`)**: `model_a_text.joblib` (`9,143,557` B), `model_b_image.joblib` (`44,167` B), `model_c_fusion.joblib` (`1,682` B)
