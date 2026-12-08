@@ -12,6 +12,7 @@ from docrouting.config import DocRoutingConfig
 from docrouting.fetch import fetch_subset
 from docrouting.learning_curve import run_learning_curve
 from docrouting.ocr import run_ocr
+from docrouting.ood import run_ood_evaluation
 from docrouting.profile import generate_data_profile
 from docrouting.reporting import generate_results_report
 from docrouting.train_eval import run_evaluate, run_train
@@ -75,6 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
         "learning-curve",
         help="Retrain Models A/B/C at 40, 80, and 160 docs/class on fixed val/test splits.",
     )
+
+    ood_parser = subparsers.add_parser(
+        "ood-eval",
+        help="Evaluate frozen models and thresholds on out-of-distribution RVL-CDIP-N.",
+    )
+    ood_parser.add_argument("--workers", type=int, default=None)
+    ood_parser.add_argument("--batch-size", type=int, default=None)
 
     report_parser = subparsers.add_parser(
         "report",
@@ -141,6 +149,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_learning_curve(config)
         return 0
 
+    if args.command == "ood-eval":
+        updates_ood: dict[str, int] = {}
+        if args.workers is not None:
+            updates_ood["ocr_workers"] = args.workers
+        if args.batch_size is not None:
+            updates_ood["embedding_batch_size"] = args.batch_size
+        if updates_ood:
+            config = config.model_copy(update=updates_ood)
+        run_ood_evaluation(config)
+        return 0
+
     if args.command == "report":
         out = args.output or config.results_output_path
         generate_results_report(
@@ -149,6 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_path=out,
             charts_dir=config.charts_dir,
             learning_curve_path=config.models_dir / "learning_curve.json",
+            ood_results_path=config.models_dir / "ood_results.json",
         )
         return 0
 

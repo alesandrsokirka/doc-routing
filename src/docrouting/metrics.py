@@ -165,7 +165,7 @@ def classification_metrics(
     clipped = clipped / clipped.sum(axis=1, keepdims=True)
     result: dict[str, float | list[float]] = {
         "accuracy": float(accuracy_score(y_true, preds)),
-        "macro_f1": float(f1_score(y_true, preds, average="macro")),
+        "macro_f1": float(f1_score(y_true, preds, labels=np.unique(y_true), average="macro", zero_division=0)),
         "brier_score": multiclass_brier_score(y_true, probs),
         "ece": expected_calibration_error(y_true, probs, n_bins=n_bins),
         "log_loss": float(log_loss(y_true, clipped, labels=list(range(probs.shape[1])))),

@@ -23,6 +23,7 @@ htmlcov/
 data/images/
 data/ocr/
 data/embeddings/
+data/ood/
 models/
 *.parquet
 *.tif
