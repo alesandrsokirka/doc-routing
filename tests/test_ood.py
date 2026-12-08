@@ -7,11 +7,15 @@ import pytest
 
 from docrouting.fetch import RVL_CDIP_CLASSES
 from docrouting.metrics import classification_metrics
+from docrouting.models import MulticlassProbCalibrator
 from docrouting.ood import (
     ABSENT_FROM_RVL_CDIP_N,
     RVL_CDIP_N_CLASSES,
     analyze_silent_failures,
+    fit_platt_with_fallback,
     map_ood_label_to_id_index,
+    oof_platt_with_fallback,
+    split_ood_calib_test,
 )
 
 
@@ -87,3 +91,56 @@ def test_analyze_silent_failures_counts_errors_and_absent_predictions() -> None:
     assert sf["top_confusion_pairs"][0]["true_label"] == "invoice"
     assert sf["top_confusion_pairs"][0]["predicted_label"] == "advertisement"
     assert sf["top_confusion_pairs"][0]["count"] == 1
+
+
+def test_macro_f1_averages_present_classes_only_while_penalizing_absent_preds() -> None:
+    # 2 present classes (1, 2): class 1 predicted once as absent class 0
+    y_true = np.array([1, 1, 2, 2], dtype=np.int64)
+    probs = np.full((4, 16), 1e-4, dtype=np.float64)
+    probs[0, 1] = 0.9  # TP for class 1
+    probs[1, 0] = 0.9  # FN for class 1, FP for absent class 0
+    probs[2, 2] = 0.9  # TP for class 2
+    probs[3, 2] = 0.9  # TP for class 2
+    probs /= probs.sum(axis=1, keepdims=True)
+
+    # Class 1: TP=1, FP=0, FN=1 -> F1 = 2/3; Class 2: TP=2, FP=0, FN=0 -> F1 = 1.0
+    # Macro over present classes (1, 2) = (2/3 + 1.0) / 2 = 5/6
+    res = classification_metrics(y_true, probs)
+    assert res["macro_f1"] == pytest.approx(5.0 / 6.0, rel=1e-6)
+
+
+def test_fit_and_oof_platt_with_fallback_on_absent_classes() -> None:
+    rng = np.random.default_rng(7)
+    y_full = np.repeat(np.arange(16), 4)
+    raw_full = rng.uniform(0.01, 0.2, size=(len(y_full), 16))
+    for i, lbl in enumerate(y_full):
+        raw_full[i, lbl] += 0.8
+    raw_full /= raw_full.sum(axis=1, keepdims=True)
+    fallback = MulticlassProbCalibrator("sigmoid").fit(raw_full, y_full)
+
+    # Subset only has 3 of 16 classes
+    y_sub = np.array([1, 1, 1, 2, 2, 2, 6, 6, 6], dtype=np.int64)
+    raw_sub = raw_full[:9].copy()
+    for i, lbl in enumerate(y_sub):
+        raw_sub[i] = 0.01
+        raw_sub[i, lbl] = 0.85
+    raw_sub /= raw_sub.sum(axis=1, keepdims=True)
+
+    cal = fit_platt_with_fallback(raw_sub, y_sub, fallback)
+    out = cal.predict_proba(raw_sub)
+    assert out.shape == (9, 16)
+    assert np.allclose(out.sum(axis=1), 1.0)
+
+    oof = oof_platt_with_fallback(raw_sub, y_sub, fallback, seed=42)
+    assert oof.shape == (9, 16)
+    assert np.allclose(oof.sum(axis=1), 1.0)
+
+
+def test_split_ood_calib_test_is_stratified_and_disjoint() -> None:
+    y = np.repeat(np.arange(12), 10)
+    calib_idx, test_idx = split_ood_calib_test(y, seed=42)
+    assert len(calib_idx) == 60
+    assert len(test_idx) == 60
+    assert len(set(calib_idx) & set(test_idx)) == 0
+    assert np.array_equal(np.bincount(y[calib_idx]), np.full(12, 5))
+    assert np.array_equal(np.bincount(y[test_idx]), np.full(12, 5))

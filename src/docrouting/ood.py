@@ -18,14 +18,21 @@ import numpy as np
 import pyarrow.parquet as pq
 import requests
 from PIL import Image
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
 
 from docrouting.config import DocRoutingConfig
 from docrouting.embeddings import extract_embeddings
 from docrouting.fetch import MANIFEST_COLUMNS, RVL_CDIP_CLASSES
-from docrouting.metrics import wilson_interval
-from docrouting.models import TextSample
+from docrouting.metrics import classification_metrics, wilson_interval
+from docrouting.models import MulticlassProbCalibrator, TextSample, _logit
 from docrouting.ocr import run_ocr
-from docrouting.routing import confidence_top1, per_class_per_slice_routing_summary
+from docrouting.routing import (
+    confidence_top1,
+    evaluate_per_slice_routing,
+    per_class_per_slice_routing_summary,
+    select_threshold_for_target_accuracy,
+)
 from docrouting.train_eval import CLASS_TO_IDX, SplitDataset, evaluate_fitted_models
 
 logger = logging.getLogger(__name__)
@@ -488,3 +495,306 @@ def run_ood_evaluation(config: DocRoutingConfig, *, fetch_if_missing: bool = Tru
         (result["routing_eval"]["model_c_fusion"]["at_98_threshold"]["auto_accuracy"] or 0.0) * 100.0,
     )
     return result
+
+
+def fit_platt_with_fallback(
+    probs: np.ndarray,
+    y_true: np.ndarray,
+    fallback_cal: MulticlassProbCalibrator,
+) -> MulticlassProbCalibrator:
+    """Fit one-vs-rest Platt sigmoid calibrator, falling back per class if a class is absent."""
+    probs = np.asarray(probs, dtype=np.float64)
+    y_true = np.asarray(y_true, dtype=np.int64)
+    n_classes = probs.shape[1]
+
+    cal = MulticlassProbCalibrator(method="sigmoid")
+    cal._n_classes = n_classes
+    cal._calibrators = []
+
+    for k in range(n_classes):
+        y_bin = (y_true == k).astype(np.int64)
+        if len(np.unique(y_bin)) == 2:
+            lr = LogisticRegression(C=1e6, max_iter=500)
+            lr.fit(_logit(probs[:, k]).reshape(-1, 1), y_bin)
+            cal._calibrators.append(lr)
+        else:
+            cal._calibrators.append(fallback_cal._calibrators[k])
+    return cal
+
+
+def oof_platt_with_fallback(
+    probs: np.ndarray,
+    y_true: np.ndarray,
+    fallback_cal: MulticlassProbCalibrator,
+    *,
+    seed: int = 42,
+) -> np.ndarray:
+    """Out-of-fold Platt probabilities on a small/subset split without dropping absent classes."""
+    probs = np.asarray(probs, dtype=np.float64)
+    y_true = np.asarray(y_true, dtype=np.int64)
+    oof = np.zeros_like(probs, dtype=np.float64)
+
+    _, counts = np.unique(y_true, return_counts=True)
+    min_count = int(np.min(counts)) if len(counts) > 0 else 0
+    if min_count >= 2:
+        splitter: Any = StratifiedKFold(n_splits=min(5, min_count), shuffle=True, random_state=seed)
+        splits = splitter.split(probs, y_true)
+    else:
+        splitter = KFold(n_splits=min(5, len(y_true)), shuffle=True, random_state=seed)
+        splits = splitter.split(probs)
+
+    for fit_idx, hold_idx in splits:
+        fold_cal = fit_platt_with_fallback(probs[fit_idx], y_true[fit_idx], fallback_cal)
+        oof[hold_idx] = fold_cal.predict_proba(probs[hold_idx])
+    return oof
+
+
+def split_ood_calib_test(y: np.ndarray, *, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministically split OOD dataset 50/50 stratified into (ood-calib, ood-test)."""
+    indices = np.arange(len(y), dtype=np.int64)
+    calib_idx, test_idx = train_test_split(
+        indices,
+        test_size=0.5,
+        stratify=np.asarray(y, dtype=np.int64),
+        random_state=seed,
+    )
+    return np.sort(calib_idx), np.sort(test_idx)
+
+
+def _eval_recal_on_test(
+    y_test: np.ndarray,
+    raw_b_test: np.ndarray,
+    raw_c_test: np.ndarray,
+    is_ne_test: np.ndarray,
+    cal_b: MulticlassProbCalibrator,
+    cal_c: MulticlassProbCalibrator,
+    t_b95: float,
+    t_b98: float,
+    t_c95: float,
+    t_c98: float,
+    *,
+    seed: int = 42,
+) -> dict[str, Any]:
+    cal_b_probs = cal_b.predict_proba(raw_b_test)
+    cal_c_text_probs = cal_c.predict_proba(raw_c_test)
+    cal_c_eff = np.where(is_ne_test[:, None], cal_b_probs, cal_c_text_probs)
+
+    cls_metrics = classification_metrics(y_test, cal_c_eff, with_ci=True, n_resamples=1000, seed=seed)
+    r95 = evaluate_per_slice_routing(
+        y_test, cal_c_text_probs, cal_b_probs, is_ne_test, t_c95, t_b95, with_ci=True, seed=seed
+    )
+    r98 = evaluate_per_slice_routing(
+        y_test, cal_c_text_probs, cal_b_probs, is_ne_test, t_c98, t_b98, with_ci=True, seed=seed
+    )
+    return {
+        "accuracy": cls_metrics["accuracy"],
+        "accuracy_ci_95": cls_metrics["accuracy_ci_95"],
+        "macro_f1": cls_metrics["macro_f1"],
+        "macro_f1_ci_95": cls_metrics["macro_f1_ci_95"],
+        "ece": cls_metrics["ece"],
+        "brier_score": cls_metrics["brier_score"],
+        "log_loss": cls_metrics["log_loss"],
+        "cov_95": r95["coverage"],
+        "cov_95_ci_95": r95["coverage_ci_95"],
+        "acc_95": r95["auto_accuracy"],
+        "acc_95_ci_95": r95["auto_accuracy_ci_95"],
+        "auto_count_95": r95["auto_count"],
+        "cov_98": r98["coverage"],
+        "cov_98_ci_95": r98["coverage_ci_95"],
+        "acc_98": r98["auto_accuracy"],
+        "acc_98_ci_95": r98["auto_accuracy_ci_95"],
+        "auto_count_98": r98["auto_count"],
+        "thresholds": {
+            "t_c95": float(t_c95),
+            "t_b95": float(t_b95),
+            "t_c98": float(t_c98),
+            "t_b98": float(t_b98),
+        },
+    }
+
+
+def _agg_recal_runs(runs: list[dict[str, Any]], key: str) -> dict[str, float | None]:
+    vals = [float(r[key]) for r in runs if r[key] is not None]
+    if not vals:
+        return {"mean": None, "min": None, "max": None}
+    return {"mean": float(np.mean(vals)), "min": float(np.min(vals)), "max": float(np.max(vals))}
+
+
+def run_ood_recalibration(
+    config: DocRoutingConfig,
+    *,
+    sizes: tuple[int, ...] = (50, 100, 200),
+    seeds: tuple[int, ...] = (42, 43, 44),
+) -> dict[str, Any]:
+    """Refit only Platt calibrators and 95%/98% thresholds on ood-calib subsets and test on ood-test."""
+    ood_dir = config.data_dir / "ood" / "rvl_cdip_n"
+    manifest_path = ood_dir / "manifest.csv"
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"OOD manifest not found at {manifest_path}. Run `python -m docrouting ood-eval` first."
+        )
+
+    ood_config = config.model_copy(
+        update={
+            "manifest_path": manifest_path,
+            "ocr_cache_path": ood_dir / "ocr.parquet",
+            "embeddings_cache_path": ood_dir / "resnet18.parquet",
+        }
+    )
+    with manifest_path.open("r", newline="", encoding="utf-8") as fh:
+        manifest_rows = list(csv.DictReader(fh))
+    emb_map, _ = extract_embeddings(
+        manifest_rows,
+        ood_config.embeddings_cache_path,
+        batch_size=config.embedding_batch_size,
+    )
+    ood_ds = _load_ood_dataset(ood_config, manifest_rows, emb_map)
+
+    bundle_a = joblib.load(config.models_dir / "model_a_text.joblib")
+    bundle_b = joblib.load(config.models_dir / "model_b_image.joblib")
+    bundle_c = joblib.load(config.models_dir / "model_c_fusion.joblib")
+
+    model_a = bundle_a["model"]
+    orig_cal_b: MulticlassProbCalibrator = bundle_b["calibrator"]
+    model_b = bundle_b["model"]
+    fusion = bundle_c["fusion"]
+    orig_cal_c: MulticlassProbCalibrator = bundle_c["calibrator"]
+    orig_thresholds = bundle_c["thresholds"]
+
+    is_ne_all = ood_ds.text_sample.is_near_empty
+    raw_a_all = model_a.predict_proba(ood_ds.text_sample)
+    raw_b_all = model_b.predict_proba(ood_ds.embeddings)
+    raw_c_all = fusion.predict_proba(raw_a_all, raw_b_all, is_near_empty=is_ne_all)
+
+    calib_idx, test_idx = split_ood_calib_test(ood_ds.y, seed=config.seed)
+    y_calib, y_test = ood_ds.y[calib_idx], ood_ds.y[test_idx]
+    is_ne_calib, is_ne_test = is_ne_all[calib_idx], is_ne_all[test_idx]
+    raw_b_calib, raw_b_test = raw_b_all[calib_idx], raw_b_all[test_idx]
+    raw_c_calib, raw_c_test = raw_c_all[calib_idx], raw_c_all[test_idx]
+
+    orig_t_b95 = float(orig_thresholds["model_b_image"]["target_95"]["threshold"])
+    orig_t_b98 = float(orig_thresholds["model_b_image"]["target_98"]["threshold"])
+    orig_t_c95 = float(orig_thresholds["model_c_fusion"]["target_95"]["threshold"])
+    orig_t_c98 = float(orig_thresholds["model_c_fusion"]["target_98"]["threshold"])
+
+    baseline_run = {
+        "seed": None,
+        "n_calib": 0,
+        **_eval_recal_on_test(
+            y_test,
+            raw_b_test,
+            raw_c_test,
+            is_ne_test,
+            orig_cal_b,
+            orig_cal_c,
+            orig_t_b95,
+            orig_t_b98,
+            orig_t_c95,
+            orig_t_c98,
+            seed=config.seed,
+        ),
+    }
+
+    points: list[dict[str, Any]] = [
+        {
+            "n_calib": 0,
+            "label": "0 (frozen)",
+            "num_seeds": 1,
+            "runs": [baseline_run],
+            "aggregate": {
+                k: _agg_recal_runs([baseline_run], k)
+                for k in ("accuracy", "macro_f1", "ece", "cov_95", "acc_95", "cov_98", "acc_98")
+            },
+        }
+    ]
+
+    all_sizes = list(sizes) + [len(calib_idx)]
+    for n_sub in all_sizes:
+        run_seeds = [config.seed] if n_sub >= len(calib_idx) else list(seeds)
+        runs_for_size: list[dict[str, Any]] = []
+        for s in run_seeds:
+            if n_sub >= len(calib_idx):
+                sub_rel = np.arange(len(calib_idx), dtype=np.int64)
+            else:
+                sub_rel, _ = train_test_split(
+                    np.arange(len(calib_idx), dtype=np.int64),
+                    train_size=int(n_sub),
+                    stratify=y_calib,
+                    random_state=s,
+                )
+
+            y_sub = y_calib[sub_rel]
+            ne_sub = is_ne_calib[sub_rel]
+            tb_sub = ~ne_sub
+            rb_sub = raw_b_calib[sub_rel]
+            rc_sub = raw_c_calib[sub_rel]
+
+            oof_b = oof_platt_with_fallback(rb_sub, y_sub, orig_cal_b, seed=s)
+            min_b = max(5, min(20, int(0.10 * len(y_sub))))
+            sel_b95 = select_threshold_for_target_accuracy(
+                y_sub, oof_b.argmax(axis=1), confidence_top1(oof_b), 0.95, min_auto_docs=min_b
+            )
+            sel_b98 = select_threshold_for_target_accuracy(
+                y_sub, oof_b.argmax(axis=1), confidence_top1(oof_b), 0.98, min_auto_docs=min_b
+            )
+
+            oof_c_tb = oof_platt_with_fallback(rc_sub[tb_sub], y_sub[tb_sub], orig_cal_c, seed=s)
+            min_c = max(5, min(20, int(0.10 * int(np.sum(tb_sub)))))
+            sel_c95 = select_threshold_for_target_accuracy(
+                y_sub[tb_sub],
+                oof_c_tb.argmax(axis=1),
+                confidence_top1(oof_c_tb),
+                0.95,
+                min_auto_docs=min_c,
+            )
+            sel_c98 = select_threshold_for_target_accuracy(
+                y_sub[tb_sub],
+                oof_c_tb.argmax(axis=1),
+                confidence_top1(oof_c_tb),
+                0.98,
+                min_auto_docs=min_c,
+            )
+
+            cal_b_new = fit_platt_with_fallback(rb_sub, y_sub, orig_cal_b)
+            cal_c_new = fit_platt_with_fallback(rc_sub[tb_sub], y_sub[tb_sub], orig_cal_c)
+
+            metrics_run = _eval_recal_on_test(
+                y_test,
+                raw_b_test,
+                raw_c_test,
+                is_ne_test,
+                cal_b_new,
+                cal_c_new,
+                float(sel_b95["threshold"]),
+                float(sel_b98["threshold"]),
+                float(sel_c95["threshold"]),
+                float(sel_c98["threshold"]),
+                seed=config.seed,
+            )
+            runs_for_size.append({"seed": s, "n_calib": int(len(y_sub)), **metrics_run})
+
+        points.append(
+            {
+                "n_calib": int(n_sub),
+                "label": f"{n_sub}" if n_sub < len(calib_idx) else f"{n_sub} (all)",
+                "num_seeds": len(run_seeds),
+                "runs": runs_for_size,
+                "aggregate": {
+                    k: _agg_recal_runs(runs_for_size, k)
+                    for k in ("accuracy", "macro_f1", "ece", "cov_95", "acc_95", "cov_98", "acc_98")
+                },
+            }
+        )
+
+    out: dict[str, Any] = {
+        "split": {
+            "ood_calib_docs": int(len(calib_idx)),
+            "ood_test_docs": int(len(test_idx)),
+            "seed": config.seed,
+        },
+        "points": points,
+    }
+    out_path = config.models_dir / "ood_recalibration.json"
+    out_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    logger.info("Saved OOD recalibration experiment to %s", out_path)
+    return out

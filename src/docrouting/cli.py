@@ -12,7 +12,7 @@ from docrouting.config import DocRoutingConfig
 from docrouting.fetch import fetch_subset
 from docrouting.learning_curve import run_learning_curve
 from docrouting.ocr import run_ocr
-from docrouting.ood import run_ood_evaluation
+from docrouting.ood import run_ood_evaluation, run_ood_recalibration
 from docrouting.profile import generate_data_profile
 from docrouting.reporting import generate_results_report
 from docrouting.train_eval import run_evaluate, run_train
@@ -83,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ood_parser.add_argument("--workers", type=int, default=None)
     ood_parser.add_argument("--batch-size", type=int, default=None)
+
+    subparsers.add_parser(
+        "ood-recal",
+        help="Refit only Platt calibrators and thresholds on ood-calib subsets and test on ood-test.",
+    )
 
     report_parser = subparsers.add_parser(
         "report",
@@ -160,6 +165,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_ood_evaluation(config)
         return 0
 
+    if args.command == "ood-recal":
+        run_ood_recalibration(config)
+        return 0
+
     if args.command == "report":
         out = args.output or config.results_output_path
         generate_results_report(
@@ -169,6 +178,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             charts_dir=config.charts_dir,
             learning_curve_path=config.models_dir / "learning_curve.json",
             ood_results_path=config.models_dir / "ood_results.json",
+            ood_recal_path=config.models_dir / "ood_recalibration.json",
         )
         return 0
 
