@@ -1,6 +1,13 @@
 # doc-routing
 
+[![Hugging Face Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Spaces%20(placeholder)-blue)](https://huggingface.co/spaces/alesandrsokirka/doc-routing-demo)
+
 Multimodal document classification with calibrated confidence routing to human review on a 4,000-document RVL-CDIP subset.
+
+## Live Demo
+
+- **Hugging Face Space:** [https://huggingface.co/spaces/alesandrsokirka/doc-routing-demo](https://huggingface.co/spaces/alesandrsokirka/doc-routing-demo) *(placeholder URL — update after deploying `space/`)*
+- **Run locally:** `python space/app.py` (see [space/README.md](space/README.md) for standalone Hugging Face Spaces packaging).
 
 ## Pipeline Architecture
 
