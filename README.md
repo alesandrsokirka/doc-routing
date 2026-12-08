@@ -46,6 +46,8 @@ Full tables, per-class breakdowns, reliability diagrams, and confusion matrix ar
 
 ## Out-of-Distribution Check (Modern Documents)
 
+About 200 labeled modern documents (~17 per class) recovered automation from 30% to 79% at the 95% target without retraining the models — only the confidence calibration was refit.
+
 Evaluating the **frozen** pipeline (no retraining, no threshold tuning) on **RVL-CDIP-N** ([Larson et al., NeurIPS 2022 Datasets & Benchmarks](https://arxiv.org/abs/2210.07448); HF mirror [`jordyvl/RVL-CDIP-N`](https://huggingface.co/datasets/jordyvl/RVL-CDIP-N), **CC BY 3.0** license, no files redistributed): `1,002` modern public documents across `12` of the `16` classes. OOD Macro-F1 is averaged strictly over the `12` present classes (predictions into the `4` absent classes still count as errors against the true class).
 
 | Split (Model C Late Fusion) | Overall Acc (95% CI) | Macro-F1 (95% CI) | ECE | Near-Empty Share | @95% Target: Cov / Auto Acc | @98% Target: Cov / Auto Acc |
@@ -71,7 +73,7 @@ Splitting RVL-CDIP-N 50/50 stratified (`ood-calib=501`, `ood-test=501`, `seed=42
 
 ![OOD Recalibration](docs/img/ood_recalibration.png)
 
-At `50` modern labels, threshold estimation overshoots coverage and violates both precision targets; by **`200` labeled modern docs** (~17/class), recalibration recovers `79.17%` (`@95%`) and `46.04%` (`@98%`) coverage while holding both targets across all 3 seeds (`501` docs lifts `@98%` to `59.08%` at `98.99%` accuracy). Full tables and per-class breakdown in [docs/results.md](docs/results.md#7-out-of-distribution-check-modern-documents).
+At `50` modern labels, threshold estimation overshoots coverage and violates both precision targets; by **`200` labeled modern docs** (~17/class), auto-accuracy stays at or within 0.2 pp of the 95% target (`79.17%` cov, `94.8–95.4%` acc) and above the 98% target (`46.04%` cov, `98.8–99.5%` acc) across all 3 seeds (`501` docs lifts `@98%` to `59.08%` at `98.99%` accuracy). Full tables and per-class breakdown in [docs/results.md](docs/results.md#7-out-of-distribution-check-modern-documents).
 
 ## Why 78.75% Accuracy Is Not the Point
 

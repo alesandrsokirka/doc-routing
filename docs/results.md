@@ -1,6 +1,6 @@
 # Document Routing Evaluation Results
 
-- **Generated at (UTC)**: `2026-12-08T19:26:08.659740+00:00`
+- **Generated at (UTC)**: `2026-12-08T19:40:47.683394+00:00`
 - **Splits**: `train=2,560`, `val=640`, `test=800` (`seed=42`, zero `doc_id` overlap)
 - **Hyperparameters (selected on `val`)**: Model A `C=5.0`, Model B `C=0.01`, Model C `text_weight=0.85` (near-empty policy: `model_b_calibrator_and_threshold`)
 - **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.
@@ -143,7 +143,7 @@ RVL-CDIP-N (`1,002` docs) was split 50/50 stratified (`seed=42`) into **`ood-cal
 
 ![OOD Recalibration](img/ood_recalibration.png)
 
-**Takeaway:** Refitting only the Platt calibrator and thresholds cuts OOD ECE roughly in half (`0.2010` frozen -> `0.0656`–`0.1015` recalibrated), but small recalibration samples (`50` docs, ~4/class) destabilize threshold estimation: `@95%` coverage jumps from `29.5%` to `82.0%` at the cost of undershooting both SLAs (`90.1%` at `@95%`, `96.0%` mean at `@98%`). At **`100` docs** (~8/class), `@95%` accuracy approaches target (`95.15%`, `74.1%` cov) while `@98%` remains noisy across seeds (`23.4%–68.5%` cov, `95.9%–99.1%` acc). By **`200` labeled modern docs** (~17/class), both targets hold consistently across all 3 seeds (`@95%`: `79.2%` cov at `95.04%` acc; `@98%`: `46.0%` cov at `99.16%` acc), and using all **`501` docs** reaches **`59.1%`** `[54.9, 63.3]` `@98%` coverage at `98.99%` accuracy (up from `8.6%` frozen) without touching Model A or B weights.
+**Takeaway:** Refitting only the Platt calibrator and thresholds cuts OOD ECE roughly in half (`0.2010` frozen -> `0.0656`–`0.1015` recalibrated), but small recalibration samples (`50` docs, ~4/class) destabilize threshold estimation: `@95%` coverage jumps from `29.5%` to `82.0%` at the cost of undershooting both SLAs (`90.1%` at `@95%`, `96.0%` mean at `@98%`). At **`100` docs** (~8/class), `@95%` accuracy approaches target (`95.15%`, `74.1%` cov) while `@98%` remains noisy across seeds (`23.4%–68.5%` cov, `95.9%–99.1%` acc). By **`200` labeled modern docs** (~17/class), auto-accuracy stays at or within 0.2 pp of the 95% target and above the 98% target across all 3 seeds (`@95%`: `79.2%` cov, `94.8–95.4%` acc; `@98%`: `46.0%` cov, `98.8–99.5%` acc), and using all **`501` docs** reaches **`59.1%`** `[54.9, 63.3]` `@98%` coverage at `98.99%` accuracy (up from `8.6%` frozen) without touching Model A or B weights.
 
 ## 8. Charts
 

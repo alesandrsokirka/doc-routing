@@ -773,8 +773,8 @@ def generate_results_report(
                         f"`{r_0['cov_95'] * 100.0:.1f}%` to `{r_50['cov_95']['mean'] * 100.0:.1f}%` at the cost of undershooting both SLAs "
                         f"(`{r_50['acc_95']['mean'] * 100.0:.1f}%` at `@95%`, `{r_50['acc_98']['mean'] * 100.0:.1f}%` mean at `@98%`). "
                         f"At **`100` docs** (~8/class), `@95%` accuracy approaches target (`{r_100['acc_95']['mean'] * 100.0:.2f}%`, `{r_100['cov_95']['mean'] * 100.0:.1f}%` cov) while `@98%` remains noisy across seeds (`{r_100['cov_98']['min'] * 100.0:.1f}%–{r_100['cov_98']['max'] * 100.0:.1f}%` cov, `{r_100['acc_98']['min'] * 100.0:.1f}%–{r_100['acc_98']['max'] * 100.0:.1f}%` acc). "
-                        f"By **`200` labeled modern docs** (~17/class), both targets hold consistently across all 3 seeds "
-                        f"(`@95%`: `{r_200['cov_95']['mean'] * 100.0:.1f}%` cov at `{r_200['acc_95']['mean'] * 100.0:.2f}%` acc; `@98%`: `{r_200['cov_98']['mean'] * 100.0:.1f}%` cov at `{r_200['acc_98']['mean'] * 100.0:.2f}%` acc), "
+                        f"By **`200` labeled modern docs** (~17/class), auto-accuracy stays at or within 0.2 pp of the 95% target and above the 98% target across all 3 seeds "
+                        f"(`@95%`: `{r_200['cov_95']['mean'] * 100.0:.1f}%` cov, `{r_200['acc_95']['min'] * 100.0:.1f}–{r_200['acc_95']['max'] * 100.0:.1f}%` acc; `@98%`: `{r_200['cov_98']['mean'] * 100.0:.1f}%` cov, `{r_200['acc_98']['min'] * 100.0:.1f}–{r_200['acc_98']['max'] * 100.0:.1f}%` acc), "
                         f"and using all **`501` docs** reaches **`{r_501['cov_98'] * 100.0:.1f}%`** `[54.9, 63.3]` `@98%` coverage at `{r_501['acc_98'] * 100.0:.2f}%` accuracy (up from `{r_0['cov_98'] * 100.0:.1f}%` frozen) without touching Model A or B weights."
                     ),
                 ]
