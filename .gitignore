@@ -32,3 +32,5 @@ models/
 *.jpeg
 !docs/img/
 !docs/img/*.png
+!space/examples/
+!space/examples/*.png
