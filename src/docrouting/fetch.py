@@ -334,7 +334,7 @@ def fetch_subset(config: DocRoutingConfig, *, force: bool = False) -> FetchResul
             del raw_parquet
             img_col = table.column("image").to_pylist()
 
-            for (local_idx, source_index, class_idx), img_obj in zip(items, img_col):
+            for (_local_idx, source_index, class_idx), img_obj in zip(items, img_col, strict=True):
                 label_name = RVL_CDIP_CLASSES[class_idx]
                 doc_id = f"{split}_{label_name}_{source_index:06d}"
                 rel_path = Path("data") / "images" / split / label_name / f"{doc_id}.png"

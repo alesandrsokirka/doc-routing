@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -132,10 +132,10 @@ def _load_manifest(manifest_path: Path) -> list[dict[str, str]]:
 
 def _parse_utc_timestamp(value: Any) -> datetime:
     if isinstance(value, datetime):
-        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
     if isinstance(value, str):
         parsed = datetime.fromisoformat(value)
-        return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     raise TypeError(f"Unsupported timestamp value: {value!r}")
 
 
@@ -216,7 +216,7 @@ def run_ocr(
             cache_path=config.ocr_cache_path,
         )
 
-    extracted_at = datetime.now(timezone.utc)
+    extracted_at = datetime.now(UTC)
     if ocr_fn is not None:
         results = [ocr_fn(Path(row["image_path"])) for row in pending]
     else:
@@ -229,7 +229,7 @@ def run_ocr(
                 if idx % 500 == 0 or idx == len(tasks):
                     logger.info("OCR progress: %d / %d new images", idx, len(tasks))
 
-    for row, (text, char_count, word_count, mean_conf, ext_sec) in zip(pending, results):
+    for row, (text, char_count, word_count, mean_conf, ext_sec) in zip(pending, results, strict=True):
         key = (row["doc_id"], row["sha256"])
         retained[key] = {
             "doc_id": row["doc_id"],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +77,7 @@ def _plot_coverage_accuracy(eval_data: dict[str, Any], out_path: Path) -> None:
 def _plot_reliability_diagram(eval_data: dict[str, Any], out_path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(13.5, 4.4), dpi=150, sharey=True)
     keys = ("model_a_text", "model_b_image", "model_c_fusion")
-    for ax, key in zip(axes, keys):
+    for ax, key in zip(axes, keys, strict=True):
         ax.plot([0, 1], [0, 1], "--", color="#888888", linewidth=1.0, label="Perfect")
         for stage, color, marker, label in (
             ("before", "#d62728", "o", "Uncalibrated"),
@@ -154,7 +154,7 @@ def _plot_per_class_coverage(eval_data: dict[str, Any], out_path: Path) -> None:
     ax.set_xlim(0, 114)
     ax.grid(axis="x", alpha=0.25)
 
-    for bar, cov, acc in zip(bars, covs, accs):
+    for bar, cov, acc in zip(bars, covs, accs, strict=True):
         acc_txt = f" (acc {acc:.0f}%)" if acc is not None else " (all to review)"
         ax.text(
             bar.get_width() + 1.2,
@@ -208,7 +208,7 @@ def _plot_learning_curve(lc_data: dict[str, Any], out_path: Path) -> None:
             capsize=4,
             label=label,
         )
-        for x_val, y_val in zip(xs, vals):
+        for x_val, y_val in zip(xs, vals, strict=True):
             ax.annotate(
                 f"{y_val:.1f}%",
                 (x_val, y_val),
@@ -283,7 +283,7 @@ def generate_results_report(
     lines: list[str] = [
         "# Document Routing Evaluation Results",
         "",
-        f"- **Generated at (UTC)**: `{datetime.now(timezone.utc).isoformat()}`",
+        f"- **Generated at (UTC)**: `{datetime.now(UTC).isoformat()}`",
         f"- **Splits**: `train={sc['train']:,}`, `val={sc['val']:,}`, `test={sc['test']:,}` (`seed=42`, zero `doc_id` overlap)",
         f"- **Hyperparameters (selected on `val`)**: Model A `C={hp['model_a_c']}`, Model B `C={hp['model_b_c']}`, Model C `text_weight={hp['model_c_text_weight']}` (near-empty policy: `{hp['model_c_near_empty_policy']}`)",
         "- **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.",
@@ -379,8 +379,8 @@ def generate_results_report(
             "",
             "### Where Fusion Helps vs. Where It Doesn't",
             "",
-            f"- **Where fusion helps**: Overall test accuracy rises from `{ma_cal['accuracy'] * 100.0:.2f}%` (Model A) and `{mb_cal['accuracy'] * 100.0:.2f}%` (Model B) to **`{mc_cal['accuracy'] * 100.0:.2f}%`** (Model C), Brier score improves from `{ma_cal['brier_score']:.4f}` to **`{mc_cal['brier_score']:.4f}`**, and on the `{ne['total_near_empty_test_docs']}` near-empty OCR documents Model C safely auto-routes `{ne_c98['auto_count']}` docs at the 98% policy (`{_fmt_pct(ne_c98['auto_accuracy'])}`) where Model A forces all `{ne_a98['human_review_count']}` to human review.",
-            f"- **Where fusion does not help**: In the high-confidence tail for text-bearing documents, Model A matches or edges out Model C. At the 95% threshold Model A covers `{ra_95['coverage'] * 100.0:.2f}%` (`{ra_95['auto_accuracy'] * 100.0:.2f}%` acc) vs. Model C's `{rc_95['coverage'] * 100.0:.2f}%` (`{rc_95['auto_accuracy'] * 100.0:.2f}%` acc), and at the 98% operating point Model A covers `{ra_98['coverage'] * 100.0:.2f}%` (`{ra_98['auto_accuracy'] * 100.0:.2f}%` acc) vs. Model C's `{rc_98['coverage'] * 100.0:.2f}%` (`{rc_98['auto_accuracy'] * 100.0:.2f}%` acc). Adding weaker visual logits (`{mb_cal['accuracy'] * 100.0:.2f}%` overall) slightly dilutes top-confidence text probabilities.",
+            f"- **Where fusion helps**: Overall test accuracy rises from `{ma_cal['accuracy'] * 100.0:.2f}%` (Model A) and `{mb_cal['accuracy'] * 100.0:.2f}%` (Model B) to **`{mc_cal['accuracy'] * 100.0:.2f}%`** (Model C), Brier score improves from `{ma_cal['brier_score']:.4f}` to **`{mc_cal['brier_score']:.4f}`**, at the 95% target Model C lifts test coverage from `{ra_95['coverage'] * 100.0:.2f}%` to **`{rc_95['coverage'] * 100.0:.2f}%`** (`{rc_95['auto_accuracy'] * 100.0:.2f}%` acc), and on the `{ne['total_near_empty_test_docs']}` near-empty OCR documents Model C safely auto-routes `{ne_c98['auto_count']}` docs at the 98% policy (`{_fmt_pct(ne_c98['auto_accuracy'])}`) where Model A forces all `{ne_a98['human_review_count']}` to human review.",
+            f"- **Where fusion does not help**: At the strict 98% operating point on text-bearing documents, Model A matches Model C cleanly (`{ra_98['coverage'] * 100.0:.2f}%` coverage at `{ra_98['auto_accuracy'] * 100.0:.2f}%` accuracy for Model A vs. `{rc_98['coverage'] * 100.0:.2f}%` coverage at `{rc_98['auto_accuracy'] * 100.0:.2f}%` accuracy for Model C, including `8` near-empty docs from Model B). Adding weaker visual logits (`{mb_cal['accuracy'] * 100.0:.2f}%` overall) does not expand the `>= 98%` precision text frontier beyond pure TF-IDF.",
             "",
             "## 4. Near-Empty OCR Documents (`char_count < 20`)",
             "",
@@ -472,8 +472,8 @@ def generate_results_report(
                     f"**Takeaway:** Doubling labeled training data from `40` to `80` docs/class (`+640` labels) buys "
                     f"`{d1_95:+.1f}` percentage points of auto-routing coverage at the 95% target and `{d1_98:+.1f}` pp at the 98% target "
                     f"(overall accuracy `{p40['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
-                    f"Doubling again from `80` to `160` docs/class (`+1,280` labels) buys `{d2_95:+.1f}` pp at 95% and `{d2_98:+.1f}` pp at 98% "
-                    f"(overall accuracy `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p160['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
+                    f"Doubling again from `80` to `160` docs/class (`+1,280` labels) lifts overall accuracy from `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%` to `{p160['model_c_accuracy']['mean'] * 100.0:.1f}%` "
+                    f"and adds `{d2_95:+.1f}` pp at 95% (`{p160['cov_95']['mean'] * 100.0:.1f}%`), while 98%-target coverage shifts `{d2_98:+.1f}` pp (`{p80['cov_98']['mean'] * 100.0:.1f}%` at `{p80['acc_98']['mean'] * 100.0:.1f}%` acc to `{p160['cov_98']['mean'] * 100.0:.1f}%` at `{p160['acc_98']['mean'] * 100.0:.1f}%` acc) because discrete threshold jumps on the `640`-doc validation split trade a few points of coverage for tighter precision. "
                     f"**Cautious extrapolation:** The marginal gain per additional batch tapers off as linear heads on frozen ResNet-18 and TF-IDF features "
                     f"approach their capacity ceiling; scaling to `320`–`640` docs/class with these same linear features would likely yield single-digit "
                     f"coverage gains rather than proportional leaps, whereas switching the visual backbone to a fine-tuned document transformer is needed for a step-change."

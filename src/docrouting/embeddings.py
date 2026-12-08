@@ -7,7 +7,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -132,8 +132,8 @@ def extract_embeddings(
                 f"Expected embeddings shape {(len(pending), EMBEDDING_DIM)}, got {vectors.shape}"
             )
 
-        extracted_at = datetime.now(timezone.utc)
-        for row, vec in zip(pending, vectors):
+        extracted_at = datetime.now(UTC)
+        for row, vec in zip(pending, vectors, strict=True):
             key = (row["doc_id"], row["sha256"])
             retained[key] = {
                 "doc_id": row["doc_id"],

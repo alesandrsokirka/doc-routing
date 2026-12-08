@@ -6,7 +6,7 @@ import csv
 import math
 import os
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +84,7 @@ def generate_data_profile(
     total_docs = len(joined)
     total_cpu_sec = sum(all_times)
 
-    generated_at = datetime.now(timezone.utc)
+    generated_at = datetime.now(UTC)
     lines: list[str] = [
         "# RVL-CDIP Subset & OCR Data Profile",
         "",
