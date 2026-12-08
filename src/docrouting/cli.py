@@ -10,6 +10,7 @@ from pathlib import Path
 
 from docrouting.config import DocRoutingConfig
 from docrouting.fetch import fetch_subset
+from docrouting.learning_curve import run_learning_curve
 from docrouting.ocr import run_ocr
 from docrouting.profile import generate_data_profile
 from docrouting.reporting import generate_results_report
@@ -68,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "evaluate",
         help="Evaluate frozen models and validation-selected thresholds once on held-out test.",
+    )
+
+    subparsers.add_parser(
+        "learning-curve",
+        help="Retrain Models A/B/C at 40, 80, and 160 docs/class on fixed val/test splits.",
     )
 
     report_parser = subparsers.add_parser(
@@ -131,6 +137,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_evaluate(config)
         return 0
 
+    if args.command == "learning-curve":
+        run_learning_curve(config)
+        return 0
+
     if args.command == "report":
         out = args.output or config.results_output_path
         generate_results_report(
@@ -138,6 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             eval_results_path=config.models_dir / "eval_results.json",
             output_path=out,
             charts_dir=config.charts_dir,
+            learning_curve_path=config.models_dir / "learning_curve.json",
         )
         return 0
 

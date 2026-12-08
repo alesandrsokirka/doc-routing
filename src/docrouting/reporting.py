@@ -27,7 +27,7 @@ MODEL_LABELS = {
 
 
 def _plot_coverage_accuracy(eval_data: dict[str, Any], out_path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(8.5, 5.2), dpi=150)
+    fig, ax = plt.subplots(figsize=(8.8, 5.4), dpi=150)
     colors = {
         "model_a_text": "#1f77b4",
         "model_b_image": "#ff7f0e",
@@ -42,6 +42,23 @@ def _plot_coverage_accuracy(eval_data: dict[str, Any], out_path: Path) -> None:
         accs = [p["auto_accuracy"] * 100.0 for p in pts]
         ax.plot(covs, accs, label=MODEL_LABELS[key], linewidth=2.2, color=colors[key])
 
+    # Mark Model C per-slice operating points chosen on validation
+    for op_key, marker, lbl in (
+        ("at_95_threshold", "o", "Model C @95% val target"),
+        ("at_98_threshold", "D", "Model C @98% val target"),
+    ):
+        ev = eval_data["routing_eval"]["model_c_fusion"][op_key]
+        if ev["auto_accuracy"] is not None:
+            ax.scatter(
+                [ev["coverage"] * 100.0],
+                [ev["auto_accuracy"] * 100.0],
+                color="#145a14",
+                marker=marker,
+                s=55,
+                zorder=5,
+                label=lbl,
+            )
+
     ax.axhline(95.0, color="#666666", linestyle="--", linewidth=1.1, label="95% accuracy target")
     ax.axhline(98.0, color="#222222", linestyle=":", linewidth=1.2, label="98% accuracy target")
     ax.set_xlabel("Automation Coverage (% of test documents auto-routed)")
@@ -50,7 +67,7 @@ def _plot_coverage_accuracy(eval_data: dict[str, Any], out_path: Path) -> None:
     ax.set_xlim(0, 102)
     ax.set_ylim(60, 101)
     ax.grid(alpha=0.25)
-    ax.legend(loc="lower left", frameon=True)
+    ax.legend(loc="lower left", frameon=True, fontsize=8.5)
     fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150)
@@ -152,8 +169,87 @@ def _plot_per_class_coverage(eval_data: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def _plot_learning_curve(lc_data: dict[str, Any], out_path: Path) -> None:
+    pts = lc_data["points"]
+    xs = np.array([p["docs_per_class"] for p in pts], dtype=np.float64)
+
+    def _series(metric_key: str, ci_key: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        means, lo_errs, hi_errs = [], [], []
+        for p in pts:
+            agg = p["aggregate"][metric_key]
+            m = agg["mean"] * 100.0
+            means.append(m)
+            if p["num_seeds"] > 1:
+                lo_errs.append(m - agg["min"] * 100.0)
+                hi_errs.append(agg["max"] * 100.0 - m)
+            else:
+                ci = p["runs"][0][ci_key]
+                lo_errs.append(m - ci[0] * 100.0)
+                hi_errs.append(ci[1] * 100.0 - m)
+        return np.array(means), np.array(lo_errs), np.array(hi_errs)
+
+    acc_m, acc_lo, acc_hi = _series("model_c_accuracy", "model_c_accuracy_ci_95")
+    c95_m, c95_lo, c95_hi = _series("cov_95", "cov_95_ci_95")
+    c98_m, c98_lo, c98_hi = _series("cov_98", "cov_98_ci_95")
+
+    fig, ax = plt.subplots(figsize=(8.6, 5.2), dpi=150)
+    for vals, lo, hi, color, marker, label in (
+        (acc_m, acc_lo, acc_hi, "#1f77b4", "o", "Overall Test Accuracy (%)"),
+        (c95_m, c95_lo, c95_hi, "#2ca02c", "s", "Test Coverage @ 95% Target (%)"),
+        (c98_m, c98_lo, c98_hi, "#ff7f0e", "D", "Test Coverage @ 98% Target (%)"),
+    ):
+        ax.errorbar(
+            xs,
+            vals,
+            yerr=[lo, hi],
+            color=color,
+            marker=marker,
+            linewidth=2.2,
+            capsize=4,
+            label=label,
+        )
+        for x_val, y_val in zip(xs, vals):
+            ax.annotate(
+                f"{y_val:.1f}%",
+                (x_val, y_val),
+                textcoords="offset points",
+                xytext=(0, 8),
+                ha="center",
+                fontsize=8.5,
+                color=color,
+                fontweight="bold",
+            )
+
+    ax.set_xticks(xs)
+    ax.set_xticklabels([f"{int(x)}\n({int(x) * 16:,} total)" for x in xs])
+    ax.set_xlabel("Labeled Training Documents per Class")
+    ax.set_ylabel("Percentage on Fixed Test Set (n=800)")
+    ax.set_title("Learning Curve: Accuracy & Routing Coverage vs. Labeled Training Size\n(Bars show min-max across 3 seeds at 40 & 80; 95% bootstrap CI at 160)")
+    ax.set_ylim(0, 92)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="best", frameon=True)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def _fmt_pct(val: float | None) -> str:
     return f"{val * 100.0:.2f}%" if val is not None else "N/A"
+
+
+def _fmt_pct_ci(val: float | None, ci: list[float | None] | None) -> str:
+    if val is None:
+        return "N/A"
+    if not ci or ci[0] is None or ci[1] is None:
+        return _fmt_pct(val)
+    return f"{val * 100.0:.2f}% [{ci[0] * 100.0:.1f}, {ci[1] * 100.0:.1f}]"
+
+
+def _fmt_float_ci(val: float, ci: list[float] | None) -> str:
+    if not ci:
+        return f"{val:.4f}"
+    return f"{val:.4f} [{ci[0]:.3f}, {ci[1]:.3f}]"
 
 
 def generate_results_report(
@@ -161,8 +257,10 @@ def generate_results_report(
     eval_results_path: Path,
     output_path: Path,
     charts_dir: Path,
+    *,
+    learning_curve_path: Path | None = None,
 ) -> str:
-    """Render docs/img/*.png charts and docs/results.md from train & eval artifacts."""
+    """Render docs/img/*.png charts and docs/results.md from train, eval & learning-curve artifacts."""
     train_data = json.loads(train_summary_path.read_text(encoding="utf-8"))
     eval_data = json.loads(eval_results_path.read_text(encoding="utf-8"))
 
@@ -170,6 +268,11 @@ def generate_results_report(
     _plot_reliability_diagram(eval_data, charts_dir / "reliability_diagram.png")
     _plot_confusion_matrix(eval_data, charts_dir / "confusion_matrix_combined_test.png")
     _plot_per_class_coverage(eval_data, charts_dir / "per_class_coverage_98.png")
+
+    lc_data: dict[str, Any] | None = None
+    if learning_curve_path is not None and learning_curve_path.exists():
+        lc_data = json.loads(learning_curve_path.read_text(encoding="utf-8"))
+        _plot_learning_curve(lc_data, charts_dir / "learning_curve.png")
 
     sc = train_data["split_counts"]
     hp = train_data["hyperparameters"]
@@ -182,12 +285,12 @@ def generate_results_report(
         "",
         f"- **Generated at (UTC)**: `{datetime.now(timezone.utc).isoformat()}`",
         f"- **Splits**: `train={sc['train']:,}`, `val={sc['val']:,}`, `test={sc['test']:,}` (`seed=42`, zero `doc_id` overlap)",
-        f"- **Chosen hyperparameters (selected on `val`)**: Model A `C={hp['model_a_c']}`, Model B `C={hp['model_b_c']}`, Model C `text_weight={hp['model_c_text_weight']}` (`near_empty_fallback_to_image={hp['model_c_near_empty_fallback_to_image']}`)",
-        f"- **Calibration**: `{hp['calibration_method']}` (Platt scaling fitted on `val`)",
+        f"- **Hyperparameters (selected on `val`)**: Model A `C={hp['model_a_c']}`, Model B `C={hp['model_b_c']}`, Model C `text_weight={hp['model_c_text_weight']}` (near-empty policy: `{hp['model_c_near_empty_policy']}`)",
+        "- **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.",
         "",
         "## 1. Classification & Calibration Metrics (Held-Out Test Set, n=800)",
         "",
-        "| Model | Stage | Accuracy | Macro-F1 | Brier Score | ECE (15 bins) | Log-Loss |",
+        "| Model | Stage | Accuracy (95% CI) | Macro-F1 (95% CI) | Brier Score | ECE (15 bins) | Log-Loss |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
     for key in ("model_a_text", "model_b_image", "model_c_fusion"):
@@ -197,8 +300,10 @@ def generate_results_report(
         ):
             m = eval_data["test_metrics"][key][stage_key]
             lines.append(
-                f"| {MODEL_LABELS[key]} | {stage_label} | {m['accuracy'] * 100.0:.2f}% | "
-                f"{m['macro_f1']:.4f} | {m['brier_score']:.4f} | {m['ece']:.4f} | {m['log_loss']:.4f} |"
+                f"| {MODEL_LABELS[key]} | {stage_label} | "
+                f"{_fmt_pct_ci(m['accuracy'], m.get('accuracy_ci_95'))} | "
+                f"{_fmt_float_ci(m['macro_f1'], m.get('macro_f1_ci_95'))} | "
+                f"{m['brier_score']:.4f} | {m['ece']:.4f} | {m['log_loss']:.4f} |"
             )
 
     lines.extend(
@@ -234,8 +339,8 @@ def generate_results_report(
             "",
             "## 3. Routing Evaluation on Held-Out Test Set (Thresholds Frozen from Validation)",
             "",
-            "| Model | Target | Val Threshold | Test Auto-Routed | Test Human Review | Test Coverage | Test Auto Accuracy |",
-            "|---|---|---:|---:|---:|---:|---:|",
+            "| Model | Target | Val Threshold | Auto / Review | Test Coverage (95% CI) | Test Auto Accuracy (95% Wilson CI) |",
+            "|---|---|---:|---:|---:|---:|",
         ]
     )
 
@@ -244,32 +349,56 @@ def generate_results_report(
             ("target_95", "at_95_threshold", "95%"),
             ("target_98", "at_98_threshold", "98%"),
         ):
-            th = train_data["chosen_thresholds"][key][target_key]["threshold"]
+            th_text = train_data["chosen_thresholds"][key][target_key]["threshold"]
             ev = eval_data["routing_eval"][key][eval_key]
+            if key == "model_c_fusion":
+                th_b = train_data["chosen_thresholds"]["model_b_image"][target_key]["threshold"]
+                th_str = f"`{th_text:.4f}` (B `{th_b:.4f}`)"
+            else:
+                th_str = f"`{th_text:.4f}`"
             lines.append(
-                f"| {MODEL_LABELS[key]} | {target_lbl} | `{th:.4f}` | "
-                f"{ev['auto_count']:,} | {ev['human_review_count']:,} | "
-                f"{_fmt_pct(ev['coverage'])} | {_fmt_pct(ev['auto_accuracy'])} |"
+                f"| {MODEL_LABELS[key]} | {target_lbl} | {th_str} | "
+                f"{ev['auto_count']:,} / {ev['human_review_count']:,} | "
+                f"{_fmt_pct_ci(ev['coverage'], ev.get('coverage_ci_95'))} | "
+                f"{_fmt_pct_ci(ev['auto_accuracy'], ev.get('auto_accuracy_ci_95'))} |"
             )
+
+    # Plain statement on where fusion helps vs. where it doesn't
+    ma_cal = eval_data["test_metrics"]["model_a_text"]["after_calibration"]
+    mb_cal = eval_data["test_metrics"]["model_b_image"]["after_calibration"]
+    mc_cal = eval_data["test_metrics"]["model_c_fusion"]["after_calibration"]
+    ra_98 = eval_data["routing_eval"]["model_a_text"]["at_98_threshold"]
+    rc_98 = eval_data["routing_eval"]["model_c_fusion"]["at_98_threshold"]
+    ra_95 = eval_data["routing_eval"]["model_a_text"]["at_95_threshold"]
+    rc_95 = eval_data["routing_eval"]["model_c_fusion"]["at_95_threshold"]
+    ne_a98 = ne["by_model_at_98_threshold"]["model_a_text"]
+    ne_c98 = ne["by_model_at_98_threshold"]["model_c_fusion"]
 
     lines.extend(
         [
             "",
+            "### Where Fusion Helps vs. Where It Doesn't",
+            "",
+            f"- **Where fusion helps**: Overall test accuracy rises from `{ma_cal['accuracy'] * 100.0:.2f}%` (Model A) and `{mb_cal['accuracy'] * 100.0:.2f}%` (Model B) to **`{mc_cal['accuracy'] * 100.0:.2f}%`** (Model C), Brier score improves from `{ma_cal['brier_score']:.4f}` to **`{mc_cal['brier_score']:.4f}`**, and on the `{ne['total_near_empty_test_docs']}` near-empty OCR documents Model C safely auto-routes `{ne_c98['auto_count']}` docs at the 98% policy (`{_fmt_pct(ne_c98['auto_accuracy'])}`) where Model A forces all `{ne_a98['human_review_count']}` to human review.",
+            f"- **Where fusion does not help**: In the high-confidence tail for text-bearing documents, Model A matches or edges out Model C. At the 95% threshold Model A covers `{ra_95['coverage'] * 100.0:.2f}%` (`{ra_95['auto_accuracy'] * 100.0:.2f}%` acc) vs. Model C's `{rc_95['coverage'] * 100.0:.2f}%` (`{rc_95['auto_accuracy'] * 100.0:.2f}%` acc), and at the 98% operating point Model A covers `{ra_98['coverage'] * 100.0:.2f}%` (`{ra_98['auto_accuracy'] * 100.0:.2f}%` acc) vs. Model C's `{rc_98['coverage'] * 100.0:.2f}%` (`{rc_98['auto_accuracy'] * 100.0:.2f}%` acc). Adding weaker visual logits (`{mb_cal['accuracy'] * 100.0:.2f}%` overall) slightly dilutes top-confidence text probabilities.",
+            "",
             "## 4. Near-Empty OCR Documents (`char_count < 20`)",
             "",
             f"Held-out test set contains **{ne['total_near_empty_test_docs']}** near-empty OCR documents. "
-            "Model A forces 100% of near-empty documents to human review; Models B and C evaluate them using visual/combined confidence.",
+            "Model A blocks all near-empty docs (`0%` coverage). Model C routes near-empty docs exclusively via **Model B's own Platt calibrator and Model B's validation-chosen thresholds**.",
             "",
-            "| Model | Threshold Target | Auto-Routed | Sent to Review | Near-Empty Coverage | Near-Empty Auto Accuracy | Overall Subset Accuracy |",
-            "|---|---|---:|---:|---:|---:|---:|",
+            "| Model | Target | Auto / Review | Near-Empty Coverage (95% CI) | Near-Empty Auto Accuracy (95% Wilson CI) | Overall Subset Acc |",
+            "|---|---|---:|---:|---:|---:|",
         ]
     )
     for t_key, t_lbl in (("by_model_at_95_threshold", "95%"), ("by_model_at_98_threshold", "98%")):
         for key in ("model_a_text", "model_b_image", "model_c_fusion"):
             st = ne[t_key][key]
             lines.append(
-                f"| {MODEL_LABELS[key]} | {t_lbl} | {st['auto_count']:,} | {st['human_review_count']:,} | "
-                f"{_fmt_pct(st['coverage'])} | {_fmt_pct(st['auto_accuracy'])} | {_fmt_pct(st['overall_subset_accuracy'])} |"
+                f"| {MODEL_LABELS[key]} | {t_lbl} | {st['auto_count']:,} / {st['human_review_count']:,} | "
+                f"{_fmt_pct_ci(st['coverage'], st.get('coverage_ci_95'))} | "
+                f"{_fmt_pct_ci(st['auto_accuracy'], st.get('auto_accuracy_ci_95'))} | "
+                f"{_fmt_pct(st['overall_subset_accuracy'])} |"
             )
 
     lines.extend(
@@ -277,20 +406,85 @@ def generate_results_report(
             "",
             "## 5. Per-Class Routing at the 98% Threshold (Model C on Test, n=50/class)",
             "",
-            "| Class | Total | Auto-Routed | Human Review | Coverage | Auto Accuracy | Overall Class Accuracy |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            "| Class | Auto / Review | Coverage | Auto Accuracy (95% Wilson CI) | Overall Class Acc |",
+            "|---|---:|---:|---:|---:|",
         ]
     )
     for row in sorted(eval_data["per_class_at_98"], key=lambda r: r["coverage"]):
         lines.append(
-            f"| `{row['label']}` | {row['total']} | {row['auto_count']} | {row['human_review_count']} | "
-            f"{_fmt_pct(row['coverage'])} | {_fmt_pct(row['auto_accuracy'])} | {_fmt_pct(row['overall_accuracy'])} |"
+            f"| `{row['label']}` | {row['auto_count']} / {row['human_review_count']} | "
+            f"{_fmt_pct(row['coverage'])} | "
+            f"{_fmt_pct_ci(row['auto_accuracy'], row.get('auto_accuracy_ci_95'))} | "
+            f"{_fmt_pct(row['overall_accuracy'])} |"
+        )
+
+    if lc_data is not None:
+        lines.extend(
+            [
+                "",
+                "## 6. Learning Curve (40, 80, and 160 Labeled Docs/Class)",
+                "",
+                f"Validation (`{lc_data['val_docs']}` docs) and test (`{lc_data['test_docs']}` docs) were held fixed; `40` and `80` docs/class were repeated across `3` seeds (`42, 43, 44`).",
+                "",
+                "| Train Docs / Class (Total) | Seeds | Model C Test Accuracy | Test Cov @ 95% Target (Auto Acc) | Test Cov @ 98% Target (Auto Acc) |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        pts = lc_data["points"]
+        for p in pts:
+            agg = p["aggregate"]
+            if p["num_seeds"] > 1:
+                acc_str = (
+                    f"{agg['model_c_accuracy']['mean'] * 100.0:.2f}% "
+                    f"[{agg['model_c_accuracy']['min'] * 100.0:.1f}, {agg['model_c_accuracy']['max'] * 100.0:.1f}]"
+                )
+                c95_str = (
+                    f"{agg['cov_95']['mean'] * 100.0:.2f}% "
+                    f"[{agg['cov_95']['min'] * 100.0:.1f}, {agg['cov_95']['max'] * 100.0:.1f}] "
+                    f"(acc {agg['acc_95']['mean'] * 100.0:.2f}%)"
+                )
+                c98_str = (
+                    f"{agg['cov_98']['mean'] * 100.0:.2f}% "
+                    f"[{agg['cov_98']['min'] * 100.0:.1f}, {agg['cov_98']['max'] * 100.0:.1f}] "
+                    f"(acc {agg['acc_98']['mean'] * 100.0:.2f}%)"
+                )
+            else:
+                r0 = p["runs"][0]
+                acc_str = _fmt_pct_ci(r0["model_c_accuracy"], r0["model_c_accuracy_ci_95"])
+                c95_str = f"{_fmt_pct_ci(r0['cov_95'], r0['cov_95_ci_95'])} (acc {_fmt_pct_ci(r0['acc_95'], r0['acc_95_ci_95'])})"
+                c98_str = f"{_fmt_pct_ci(r0['cov_98'], r0['cov_98_ci_95'])} (acc {_fmt_pct_ci(r0['acc_98'], r0['acc_98_ci_95'])})"
+            lines.append(
+                f"| {p['docs_per_class']} ({p['total_train_docs']:,}) | {p['num_seeds']} | {acc_str} | {c95_str} | {c98_str} |"
+            )
+
+        p40, p80, p160 = pts[0]["aggregate"], pts[1]["aggregate"], pts[2]["aggregate"]
+        d1_95 = (p80["cov_95"]["mean"] - p40["cov_95"]["mean"]) * 100.0
+        d2_95 = (p160["cov_95"]["mean"] - p80["cov_95"]["mean"]) * 100.0
+        d1_98 = (p80["cov_98"]["mean"] - p40["cov_98"]["mean"]) * 100.0
+        d2_98 = (p160["cov_98"]["mean"] - p80["cov_98"]["mean"]) * 100.0
+
+        lines.extend(
+            [
+                "",
+                "![Learning Curve](img/learning_curve.png)",
+                "",
+                (
+                    f"**Takeaway:** Doubling labeled training data from `40` to `80` docs/class (`+640` labels) buys "
+                    f"`{d1_95:+.1f}` percentage points of auto-routing coverage at the 95% target and `{d1_98:+.1f}` pp at the 98% target "
+                    f"(overall accuracy `{p40['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
+                    f"Doubling again from `80` to `160` docs/class (`+1,280` labels) buys `{d2_95:+.1f}` pp at 95% and `{d2_98:+.1f}` pp at 98% "
+                    f"(overall accuracy `{p80['model_c_accuracy']['mean'] * 100.0:.1f}%` -> `{p160['model_c_accuracy']['mean'] * 100.0:.1f}%`). "
+                    f"**Cautious extrapolation:** The marginal gain per additional batch tapers off as linear heads on frozen ResNet-18 and TF-IDF features "
+                    f"approach their capacity ceiling; scaling to `320`–`640` docs/class with these same linear features would likely yield single-digit "
+                    f"coverage gains rather than proportional leaps, whereas switching the visual backbone to a fine-tuned document transformer is needed for a step-change."
+                ),
+            ]
         )
 
     lines.extend(
         [
             "",
-            "## 6. Charts",
+            "## 7. Charts",
             "",
             "![Coverage-Accuracy Curves](img/coverage_accuracy_curves.png)",
             "",
@@ -300,7 +494,7 @@ def generate_results_report(
             "",
             "![Confusion Matrix Model C Test](img/confusion_matrix_combined_test.png)",
             "",
-            "## 7. Artifacts & Runtimes",
+            "## 8. Artifacts & Runtimes",
             "",
             f"- **Embedding cache (`data/embeddings/resnet18.parquet`)**: `{train_data['embedding_cache']['cache_bytes']:,}` bytes (`{train_data['embedding_cache']['wall_seconds']:.2f}s`)",
             f"- **Saved models (`models/`)**: `model_a_text.joblib` (`{sizes['model_a_text.joblib']:,}` B), `model_b_image.joblib` (`{sizes['model_b_image.joblib']:,}` B), `model_c_fusion.joblib` (`{sizes['model_c_fusion.joblib']:,}` B)",
