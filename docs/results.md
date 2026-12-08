@@ -1,6 +1,6 @@
 # Document Routing Evaluation Results
 
-- **Generated at (UTC)**: `2026-12-08T19:02:27.009649+00:00`
+- **Generated at (UTC)**: `2026-12-08T19:26:08.659740+00:00`
 - **Splits**: `train=2,560`, `val=640`, `test=800` (`seed=42`, zero `doc_id` overlap)
 - **Hyperparameters (selected on `val`)**: Model A `C=5.0`, Model B `C=0.01`, Model C `text_weight=0.85` (near-empty policy: `model_b_calibrator_and_threshold`)
 - **Uncertainty intervals**: 95% Wilson intervals for auto-routed accuracy; 95% percentile bootstrap (`1,000` resamples, `seed=42`) for coverage, overall accuracy, and macro-F1.
@@ -97,7 +97,7 @@ Validation (`640` docs) and test (`800` docs) were held fixed. Ranges shown for 
 
 ## 7. Out-of-distribution check (modern documents)
 
-Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and no threshold changes) on **RVL-CDIP-N** (Larson et al. (NeurIPS 2022), hosted at `jordyvl/RVL-CDIP-N`, license `cc-by-3.0`): `1,002` modern public JPEG documents spanning `12` of the `16` RVL-CDIP classes (absent: `advertisement`, `file_folder`, `presentation`, `scientific_report`). Near-empty OCR (`char_count < 20`): **`31` / `1,002` (`3.09%`)** vs. `47` / `800` (`5.88%`) on the in-distribution test split.
+Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and no threshold changes) on **RVL-CDIP-N** ([Larson et al., NeurIPS 2022 Datasets & Benchmarks](https://arxiv.org/abs/2210.07448); author repo [`gxlarson/rvl-cdip-ood`](https://github.com/gxlarson/rvl-cdip-ood); Hugging Face mirror [`jordyvl/RVL-CDIP-N`](https://huggingface.co/datasets/jordyvl/RVL-CDIP-N), **CC BY 3.0** license; no RVL-CDIP-N files are redistributed in this repository): `1,002` modern public JPEG documents spanning `12` of the `16` RVL-CDIP classes (absent: `advertisement`, `file_folder`, `presentation`, `scientific_report`). Near-empty OCR (`char_count < 20`): **`31` / `1,002` (`3.09%`)** vs. `47` / `800` (`5.88%`) on the in-distribution test split. **Macro-F1 definition:** OOD macro-F1 is averaged strictly over the `12` classes present in RVL-CDIP-N (`labels=np.unique(y_true)`), while predictions into any of the `4` absent classes still count as false negatives (errors) against the document's true class.
 
 | Model | Split | Accuracy (95% CI) | Macro-F1 (95% CI) | ECE | @95% Cov (95% CI) / Auto Acc (Wilson CI) | @98% Cov (95% CI) / Auto Acc (Wilson CI) |
 |---|---|---:|---:|---:|---:|---:|
@@ -128,6 +128,22 @@ Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and n
 | `questionnaire` (39) | 92.31% | 26/13 | 66.67% | 100.00% [87.1, 100.0] | 0 | 11/28 | 28.21% | 100.00% [74.1, 100.0] |
 
 **Does routing respond under distribution shift?** Yes, for Model C: at the `95%` policy, auto-routed coverage drops from `44.88%` (ID) to **`30.24%`** (`303/1,002`) while holding **`99.34%`** auto-accuracy (`2` silent errors: `form` -> `questionnaire` (`n=1`, conf `0.7861`), `news_article` -> `handwritten` (`n=1`, conf `0.8253`)). At the `98%` policy, coverage drops from `24.62%` to **`7.19%`** (`72/1,002`) with **`100.00%`** auto-accuracy (`0` silent failures). None of the `55` predictions assigned to classes absent from RVL-CDIP-N passed either auto-routing threshold (`0` auto-routed). Modern text boosts TF-IDF Model A (`73.50%` -> `80.94%`), whereas modern layouts hurt frozen ResNet-18 Model B (`57.38%` -> `49.90%`), making Model C under-confident (`ECE` `0.0750` -> `0.1969`) so shifted classes (`memo` `2.13%`, `specification` `1.64%` `@95%` cov) route heavily to review. By contrast, **Model B alone fails silently at `@95%`**: its coverage barely moves (`7.12%` -> `6.99%`) while auto-accuracy falls below target to **`92.86%`**.
+
+### Recalibration on Modern Documents (No Retraining of Models A/B)
+
+RVL-CDIP-N (`1,002` docs) was split 50/50 stratified (`seed=42`) into **`ood-calib` (`501`)** and **`ood-test` (`501`)**. Feature extractors and classifiers (Models A, B, and fusion weight `0.85`) remained **completely frozen**; only the Platt calibrators (with per-class fallback to the original calibrator for absent classes) and `95%`/`98%` validation thresholds were refit on stratified subsets of `ood-calib`. Ranges for `50`, `100`, and `200` docs are **min–max across 3 seeds** (`42, 43, 44`), while `0 (frozen)` and `501 (all)` are single runs shown with 95% bootstrap/Wilson CIs.
+
+| Labeled Modern Docs | Seeds | Model C ECE | @95% Cov / Auto Acc | @98% Cov / Auto Acc |
+|---|---:|---:|---:|---:|
+| 0 (frozen) | 1 | 0.2010 | 29.54% [25.7, 33.5] / 99.32% [96.3, 99.9] | 8.58% [6.2, 11.0] / 100.00% [91.8, 100.0] |
+| 50 | 3 | 0.0656 [0.058–0.078 min–max] | 81.97% [76.6–89.0 min–max] / 90.12% [88.1–92.2] | 56.89% [38.7–75.2 min–max] / 96.04% [92.3–99.0] |
+| 100 | 3 | 0.0753 [0.059–0.091 min–max] | 74.05% [69.7–76.6 min–max] / 95.15% [94.7–95.4] | 50.77% [23.4–68.5 min–max] / 97.36% [95.9–99.1] |
+| 200 | 3 | 0.0967 [0.088–0.109 min–max] | 79.17% [78.6–79.8 min–max] / 95.04% [94.8–95.4] | 46.04% [40.7–51.3 min–max] / 99.16% [98.8–99.5] |
+| 501 (all) | 1 | 0.1015 | 78.44% [74.8, 82.0] / 95.42% [92.9, 97.1] | 59.08% [54.9, 63.3] / 98.99% [97.1, 99.7] |
+
+![OOD Recalibration](img/ood_recalibration.png)
+
+**Takeaway:** Refitting only the Platt calibrator and thresholds cuts OOD ECE roughly in half (`0.2010` frozen -> `0.0656`–`0.1015` recalibrated), but small recalibration samples (`50` docs, ~4/class) destabilize threshold estimation: `@95%` coverage jumps from `29.5%` to `82.0%` at the cost of undershooting both SLAs (`90.1%` at `@95%`, `96.0%` mean at `@98%`). At **`100` docs** (~8/class), `@95%` accuracy approaches target (`95.15%`, `74.1%` cov) while `@98%` remains noisy across seeds (`23.4%–68.5%` cov, `95.9%–99.1%` acc). By **`200` labeled modern docs** (~17/class), both targets hold consistently across all 3 seeds (`@95%`: `79.2%` cov at `95.04%` acc; `@98%`: `46.0%` cov at `99.16%` acc), and using all **`501` docs** reaches **`59.1%`** `[54.9, 63.3]` `@98%` coverage at `98.99%` accuracy (up from `8.6%` frozen) without touching Model A or B weights.
 
 ## 8. Charts
 

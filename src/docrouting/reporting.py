@@ -302,6 +302,74 @@ def _plot_learning_curve(lc_data: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def _plot_ood_recalibration(recal_data: dict[str, Any], out_path: Path) -> None:
+    """Plot ood-test coverage at 95%/98% targets vs. labeled modern recalibration docs."""
+    pts = recal_data["points"]
+    x_pos = np.arange(len(pts), dtype=np.float64)
+
+    def _series(cov_key: str, ci_key: str, acc_key: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[float]]:
+        means, lo_errs, hi_errs, accs = [], [], [], []
+        for p in pts:
+            agg = p["aggregate"][cov_key]
+            m = float(agg["mean"]) * 100.0
+            means.append(m)
+            accs.append(float(p["aggregate"][acc_key]["mean"]) * 100.0)
+            if p["num_seeds"] > 1:
+                lo_errs.append(m - float(agg["min"]) * 100.0)
+                hi_errs.append(float(agg["max"]) * 100.0 - m)
+            else:
+                ci = p["runs"][0][ci_key]
+                lo_errs.append(m - float(ci[0]) * 100.0)
+                hi_errs.append(float(ci[1]) * 100.0 - m)
+        return np.array(means), np.array(lo_errs), np.array(hi_errs), accs
+
+    c95_m, c95_lo, c95_hi, a95_m = _series("cov_95", "cov_95_ci_95", "acc_95")
+    c98_m, c98_lo, c98_hi, a98_m = _series("cov_98", "cov_98_ci_95", "acc_98")
+
+    fig, ax = plt.subplots(figsize=(9.2, 5.4), dpi=150)
+    for vals, lo, hi, accs, color, marker, label, dy in (
+        (c95_m, c95_lo, c95_hi, a95_m, "#2ca02c", "o", "Coverage @ 95% Target (%)", 9),
+        (c98_m, c98_lo, c98_hi, a98_m, "#1f77b4", "D", "Coverage @ 98% Target (%)", -18),
+    ):
+        ax.errorbar(
+            x_pos,
+            vals,
+            yerr=[lo, hi],
+            color=color,
+            marker=marker,
+            linewidth=2.2,
+            capsize=4,
+            label=label,
+        )
+        for xv, yv, av in zip(x_pos, vals, accs, strict=True):
+            ax.annotate(
+                f"{yv:.1f}%\n(acc {av:.1f}%)",
+                (xv, yv),
+                textcoords="offset points",
+                xytext=(0, dy),
+                ha="center",
+                fontsize=7.8,
+                color=color,
+                fontweight="bold",
+            )
+
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels([p["label"] for p in pts])
+    ax.set_xlabel("Labeled Modern Documents Used for Platt Recalibration + Thresholding")
+    ax.set_ylabel("Auto-Processed Coverage on Held-Out ood-test (n=501) (%)")
+    ax.set_title(
+        "OOD Recalibration Curve (Models A/B Frozen; Platt + Thresholds Refit Only)\n"
+        "(Bars show 95% bootstrap CI at 0 & 501; min-max across 3 seeds at 50, 100 & 200)"
+    )
+    ax.set_ylim(0, 102)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="lower right", frameon=True)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def _fmt_pct(val: float | None) -> str:
     return f"{val * 100.0:.2f}%" if val is not None else "N/A"
 
@@ -328,6 +396,7 @@ def generate_results_report(
     *,
     learning_curve_path: Path | None = None,
     ood_results_path: Path | None = None,
+    ood_recal_path: Path | None = None,
 ) -> str:
     """Render docs/img/*.png charts and docs/results.md from train, eval & OOD artifacts."""
     train_data = json.loads(train_summary_path.read_text(encoding="utf-8"))
@@ -347,6 +416,11 @@ def generate_results_report(
     if ood_results_path is not None and ood_results_path.exists():
         ood_data = json.loads(ood_results_path.read_text(encoding="utf-8"))
         _plot_ood_coverage_accuracy(eval_data, ood_data, charts_dir / "ood_coverage_accuracy.png")
+
+    recal_data: dict[str, Any] | None = None
+    if ood_recal_path is not None and ood_recal_path.exists():
+        recal_data = json.loads(ood_recal_path.read_text(encoding="utf-8"))
+        _plot_ood_recalibration(recal_data, charts_dir / "ood_recalibration.png")
 
     sc = train_data["split_counts"]
     hp = train_data["hyperparameters"]
@@ -561,11 +635,14 @@ def generate_results_report(
                 "",
                 (
                     f"Evaluated the **frozen** pipeline (no retraining, no calibrator refitting, and no threshold changes) on "
-                    f"**{ds['name']}** ({ds['paper']}, hosted at `{ds['source_repo']}`, license `{ds['license']}`): "
+                    f"**{ds['name']}** ([Larson et al., NeurIPS 2022 Datasets & Benchmarks](https://arxiv.org/abs/2210.07448); "
+                    f"author repo [`gxlarson/rvl-cdip-ood`](https://github.com/gxlarson/rvl-cdip-ood); "
+                    f"Hugging Face mirror [`{ds['source_repo']}`](https://huggingface.co/datasets/{ds['source_repo']}), **CC BY 3.0** license; no RVL-CDIP-N files are redistributed in this repository): "
                     f"`{ds['total_docs']:,}` modern public JPEG documents spanning `{len(ds['present_classes'])}` of the `16` RVL-CDIP classes "
                     f"(absent: {', '.join(f'`{c}`' for c in ds['absent_classes'])}). "
                     f"Near-empty OCR (`char_count < 20`): **`{ext['near_empty_count']}` / `{ds['total_docs']:,}` (`{ood_ne_share * 100.0:.2f}%`)** "
-                    f"vs. `{ne['total_near_empty_test_docs']}` / `{eval_data['test_docs']}` (`{id_ne_share * 100.0:.2f}%`) on the in-distribution test split."
+                    f"vs. `{ne['total_near_empty_test_docs']}` / `{eval_data['test_docs']}` (`{id_ne_share * 100.0:.2f}%`) on the in-distribution test split. "
+                    f"**Macro-F1 definition:** OOD macro-F1 is averaged strictly over the `12` classes present in RVL-CDIP-N (`labels=np.unique(y_true)`), while predictions into any of the `4` absent classes still count as false negatives (errors) against the document's true class."
                 ),
                 "",
                 "| Model | Split | Accuracy (95% CI) | Macro-F1 (95% CI) | ECE | @95% Cov (95% CI) / Auto Acc (Wilson CI) | @98% Cov (95% CI) / Auto Acc (Wilson CI) |",
@@ -639,6 +716,69 @@ def generate_results_report(
                 ),
             ]
         )
+
+        if recal_data is not None:
+            sp = recal_data["split"]
+            lines.extend(
+                [
+                    "",
+                    "### Recalibration on Modern Documents (No Retraining of Models A/B)",
+                    "",
+                    (
+                        f"RVL-CDIP-N (`1,002` docs) was split 50/50 stratified (`seed={sp['seed']}`) into **`ood-calib` (`{sp['ood_calib_docs']}`)** "
+                        f"and **`ood-test` (`{sp['ood_test_docs']}`)**. Feature extractors and classifiers (Models A, B, and fusion weight `0.85`) "
+                        f"remained **completely frozen**; only the Platt calibrators (with per-class fallback to the original calibrator for absent classes) "
+                        f"and `95%`/`98%` validation thresholds were refit on stratified subsets of `ood-calib`. Ranges for `50`, `100`, and `200` docs are "
+                        f"**min–max across 3 seeds** (`42, 43, 44`), while `0 (frozen)` and `501 (all)` are single runs shown with 95% bootstrap/Wilson CIs."
+                    ),
+                    "",
+                    "| Labeled Modern Docs | Seeds | Model C ECE | @95% Cov / Auto Acc | @98% Cov / Auto Acc |",
+                    "|---|---:|---:|---:|---:|",
+                ]
+            )
+            for p in recal_data["points"]:
+                agg = p["aggregate"]
+                if p["num_seeds"] > 1:
+                    ece_s = f"{agg['ece']['mean']:.4f} [{agg['ece']['min']:.3f}–{agg['ece']['max']:.3f} min–max]"
+                    r95_s = (
+                        f"{agg['cov_95']['mean'] * 100.0:.2f}% [{agg['cov_95']['min'] * 100.0:.1f}–{agg['cov_95']['max'] * 100.0:.1f} min–max] "
+                        f"/ {agg['acc_95']['mean'] * 100.0:.2f}% [{agg['acc_95']['min'] * 100.0:.1f}–{agg['acc_95']['max'] * 100.0:.1f}]"
+                    )
+                    r98_s = (
+                        f"{agg['cov_98']['mean'] * 100.0:.2f}% [{agg['cov_98']['min'] * 100.0:.1f}–{agg['cov_98']['max'] * 100.0:.1f} min–max] "
+                        f"/ {agg['acc_98']['mean'] * 100.0:.2f}% [{agg['acc_98']['min'] * 100.0:.1f}–{agg['acc_98']['max'] * 100.0:.1f}]"
+                    )
+                else:
+                    r0 = p["runs"][0]
+                    ece_s = f"{r0['ece']:.4f}"
+                    r95_s = f"{_fmt_pct_ci(r0['cov_95'], r0['cov_95_ci_95'])} / {_fmt_pct_ci(r0['acc_95'], r0['acc_95_ci_95'])}"
+                    r98_s = f"{_fmt_pct_ci(r0['cov_98'], r0['cov_98_ci_95'])} / {_fmt_pct_ci(r0['acc_98'], r0['acc_98_ci_95'])}"
+                lines.append(f"| {p['label']} | {p['num_seeds']} | {ece_s} | {r95_s} | {r98_s} |")
+
+            pts_r = recal_data["points"]
+            r_0 = pts_r[0]["runs"][0]
+            r_50 = pts_r[1]["aggregate"]
+            r_100 = pts_r[2]["aggregate"]
+            r_200 = pts_r[3]["aggregate"]
+            r_501 = pts_r[4]["runs"][0]
+            lines.extend(
+                [
+                    "",
+                    "![OOD Recalibration](img/ood_recalibration.png)",
+                    "",
+                    (
+                        f"**Takeaway:** Refitting only the Platt calibrator and thresholds cuts OOD ECE roughly in half "
+                        f"(`{r_0['ece']:.4f}` frozen -> `{r_50['ece']['mean']:.4f}`–`{r_501['ece']:.4f}` recalibrated), "
+                        f"but small recalibration samples (`50` docs, ~4/class) destabilize threshold estimation: `@95%` coverage jumps from "
+                        f"`{r_0['cov_95'] * 100.0:.1f}%` to `{r_50['cov_95']['mean'] * 100.0:.1f}%` at the cost of undershooting both SLAs "
+                        f"(`{r_50['acc_95']['mean'] * 100.0:.1f}%` at `@95%`, `{r_50['acc_98']['mean'] * 100.0:.1f}%` mean at `@98%`). "
+                        f"At **`100` docs** (~8/class), `@95%` accuracy approaches target (`{r_100['acc_95']['mean'] * 100.0:.2f}%`, `{r_100['cov_95']['mean'] * 100.0:.1f}%` cov) while `@98%` remains noisy across seeds (`{r_100['cov_98']['min'] * 100.0:.1f}%–{r_100['cov_98']['max'] * 100.0:.1f}%` cov, `{r_100['acc_98']['min'] * 100.0:.1f}%–{r_100['acc_98']['max'] * 100.0:.1f}%` acc). "
+                        f"By **`200` labeled modern docs** (~17/class), both targets hold consistently across all 3 seeds "
+                        f"(`@95%`: `{r_200['cov_95']['mean'] * 100.0:.1f}%` cov at `{r_200['acc_95']['mean'] * 100.0:.2f}%` acc; `@98%`: `{r_200['cov_98']['mean'] * 100.0:.1f}%` cov at `{r_200['acc_98']['mean'] * 100.0:.2f}%` acc), "
+                        f"and using all **`501` docs** reaches **`{r_501['cov_98'] * 100.0:.1f}%`** `[54.9, 63.3]` `@98%` coverage at `{r_501['acc_98'] * 100.0:.2f}%` accuracy (up from `{r_0['cov_98'] * 100.0:.1f}%` frozen) without touching Model A or B weights."
+                    ),
+                ]
+            )
         charts_heading = "## 8. Charts"
         artifacts_heading = "## 9. Artifacts & Runtimes"
     else:

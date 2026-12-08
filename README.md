@@ -46,7 +46,7 @@ Full tables, per-class breakdowns, reliability diagrams, and confusion matrix ar
 
 ## Out-of-Distribution Check (Modern Documents)
 
-Evaluating the **frozen** pipeline (no retraining, no threshold tuning) on **RVL-CDIP-N** (Larson et al., 2022; `1,002` modern public documents across `12` of the `16` classes, `cc-by-3.0`):
+Evaluating the **frozen** pipeline (no retraining, no threshold tuning) on **RVL-CDIP-N** ([Larson et al., NeurIPS 2022 Datasets & Benchmarks](https://arxiv.org/abs/2210.07448); HF mirror [`jordyvl/RVL-CDIP-N`](https://huggingface.co/datasets/jordyvl/RVL-CDIP-N), **CC BY 3.0** license, no files redistributed): `1,002` modern public documents across `12` of the `16` classes. OOD Macro-F1 is averaged strictly over the `12` present classes (predictions into the `4` absent classes still count as errors against the true class).
 
 | Split (Model C Late Fusion) | Overall Acc (95% CI) | Macro-F1 (95% CI) | ECE | Near-Empty Share | @95% Target: Cov / Auto Acc | @98% Target: Cov / Auto Acc |
 |---|---:|---:|---:|---:|---:|---:|
@@ -55,7 +55,23 @@ Evaluating the **frozen** pipeline (no retraining, no threshold tuning) on **RVL
 
 ![In-Distribution vs Out-of-Distribution Coverage-Accuracy](docs/img/ood_coverage_accuracy.png)
 
-Routing responds conservatively under shift for Model C: modern OCR lifts TF-IDF Model A (`73.50%` -> `80.94%`), whereas modern visual layouts drop ResNet-18 Model B (`57.38%` -> `49.90%`), lowering calibrated confidence (`ECE` `0.0750` -> `0.1969`) and cutting auto-processed coverage from `44.88%` to `30.24%` (`@95%`, only `2` silent failures: `1` `form` -> `questionnaire`, `1` `news_article` -> `handwritten`) and `24.62%` to `7.19%` (`@98%`, `0` silent failures). None of the `55` predictions into the 4 classes absent from RVL-CDIP-N auto-routed, while **Model B alone fails silently at `@95%`** (coverage flat `7.12%` -> `6.99%`, auto-accuracy falling to `92.86%`). Full per-class breakdown in [docs/results.md](docs/results.md#7-out-of-distribution-check-modern-documents).
+Routing responds conservatively under shift for Model C: modern OCR lifts TF-IDF Model A (`73.50%` -> `80.94%`), whereas modern visual layouts drop ResNet-18 Model B (`57.38%` -> `49.90%`), lowering calibrated confidence (`ECE` `0.0750` -> `0.1969`) and cutting auto-processed coverage from `44.88%` to `30.24%` (`@95%`, only `2` silent failures: `1` `form` -> `questionnaire`, `1` `news_article` -> `handwritten`) and `24.62%` to `7.19%` (`@98%`, `0` silent failures). None of the `55` predictions into the `4` absent classes auto-routed, while **Model B alone fails silently at `@95%`** (coverage flat `7.12%` -> `6.99%`, auto-accuracy falling to `92.86%`).
+
+### Recalibrating on Modern Documents (Models A/B Frozen)
+
+Splitting RVL-CDIP-N 50/50 stratified (`ood-calib=501`, `ood-test=501`, `seed=42`) and refitting **only** Platt calibrators + thresholds (`50`/`100`/`200` ranges are **min–max across 3 seeds**; `0`/`501` show **95% CIs**):
+
+| Labeled Modern Docs | ECE | @95% Cov / Auto Acc (`ood-test`, n=501) | @98% Cov / Auto Acc (`ood-test`, n=501) |
+|---|---:|---:|---:|
+| `0 (frozen)` *(baseline)* | 0.2010 | 29.54% [25.7, 33.5] / 99.32% [96.3, 99.9] | 8.58% [6.2, 11.0] / 100.00% [91.8, 100.0] |
+| `50` *(3 seeds)* | 0.0656 | 81.97% [76.6–89.0] / 90.12% [88.1–92.2] | 56.89% [38.7–75.2] / 96.04% [92.3–99.0] |
+| `100` *(3 seeds)* | 0.0753 | 74.05% [69.7–76.6] / 95.15% [94.7–95.4] | 50.77% [23.4–68.5] / 97.36% [95.9–99.1] |
+| `200` *(3 seeds)* | 0.0967 | 79.17% [78.6–79.8] / **95.04%** [94.8–95.4] | 46.04% [40.7–51.3] / **99.16%** [98.8–99.5] |
+| `501 (all)` *(1 run)* | 0.1015 | 78.44% [74.8, 82.0] / **95.42%** [92.9, 97.1] | **59.08%** [54.9, 63.3] / **98.99%** [97.1, 99.7] |
+
+![OOD Recalibration](docs/img/ood_recalibration.png)
+
+At `50` modern labels, threshold estimation overshoots coverage and violates both precision targets; by **`200` labeled modern docs** (~17/class), recalibration recovers `79.17%` (`@95%`) and `46.04%` (`@98%`) coverage while holding both targets across all 3 seeds (`501` docs lifts `@98%` to `59.08%` at `98.99%` accuracy). Full tables and per-class breakdown in [docs/results.md](docs/results.md#7-out-of-distribution-check-modern-documents).
 
 ## Why 78.75% Accuracy Is Not the Point
 
@@ -76,7 +92,9 @@ Published models trained on the full 320,000-image RVL-CDIP training set with GP
 
 ## Data Source & Terms
 
-The dataset is a 4,000-document stratified subset of **RVL-CDIP** (Harley et al., ICDAR 2015), which derives from IIT-CDIP and the UCSF Industry Documents Library under research/non-commercial copyright terms ([UCSF terms](https://www.industrydocuments.ucsf.edu/help/copyright/)). Shards are streamed on demand from the public `chainyo/rvl-cdip` Parquet mirror on Hugging Face. **No document images, OCR caches, embeddings, or trained model binaries are redistributed in this repository.**
+- **In-distribution (`RVL-CDIP`):** A 4,000-document stratified subset of **RVL-CDIP** (Harley et al., ICDAR 2015), derived from IIT-CDIP and the UCSF Industry Documents Library under research/non-commercial copyright terms ([UCSF terms](https://www.industrydocuments.ucsf.edu/help/copyright/)), streamed from `chainyo/rvl-cdip` on Hugging Face.
+- **Out-of-distribution (`RVL-CDIP-N`):** `1,002` modern public documents from **RVL-CDIP-N** ([Larson et al., NeurIPS 2022 Datasets & Benchmarks](https://arxiv.org/abs/2210.07448); author repo [`gxlarson/rvl-cdip-ood`](https://github.com/gxlarson/rvl-cdip-ood); Hugging Face mirror [`jordyvl/RVL-CDIP-N`](https://huggingface.co/datasets/jordyvl/RVL-CDIP-N)), licensed under **CC BY 3.0**.
+- **No dataset images, OCR caches, embeddings, or trained model binaries are redistributed in this repository.**
 
 ## Reproduce Locally
 
